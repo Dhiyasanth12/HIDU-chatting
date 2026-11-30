@@ -3,9 +3,11 @@ package com.example.data.repository
 import android.content.Context
 import com.example.R
 import com.example.data.model.AudioRoom
+import com.example.data.model.CallSession
 import com.example.data.model.ChatMessage
 import com.example.data.model.Conversation
 import com.example.data.model.FollowRelation
+import com.example.data.model.IceCandidateRecord
 import com.example.data.model.Post
 import com.example.data.model.PostComment
 import com.example.data.model.PostLike
@@ -20,12 +22,12 @@ import com.example.util.handleFirestoreError
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
-import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -63,7 +65,7 @@ class VibeRepository(
             throw error
         }
 
-    // ==================== USER ACCOUNT (PHONE & MULTI-PROFILE ROOT) ====================
+    // ==================== GOOGLE USER ACCOUNT & REAL-TIME PRESENCE ====================
 
     fun observeUserAccount(uid: String): Flow<UserAccount?> = flow {
         val path = "users/$uid"
@@ -79,116 +81,124 @@ class VibeRepository(
         )
     }
 
-    suspend fun upsertUserAccount(
-        phoneCountryCode: String,
-        phoneNumber: String,
-        phoneVerified: Boolean,
-        activeProfileId: String = "",
-        isDarkMode: Boolean = true
+    suspend fun syncGoogleUserAccount(
+        firebaseUser: FirebaseUser,
+        deviceSessionId: String
     ): Result<Unit> = runCatching {
-        val uid = requireUserId()
+        val uid = firebaseUser.uid
+        val email = firebaseUser.email?.trim()?.lowercase().orEmpty()
+        require(email.isNotBlank() && firebaseUser.isEmailVerified) {
+            "A verified Google email address is required to access HIDU."
+        }
+        val displayName = firebaseUser.displayName?.trim()?.take(80).orEmpty()
+        val photoUrl = firebaseUser.photoUrl?.toString()?.take(512).orEmpty()
+        val nowMs = System.currentTimeMillis()
+
         val docRef = db.collection("users").document(uid)
         val existing = docRef.get().await()
         if (!existing.exists()) {
-            val payload = mapOf(
+            val payload = hashMapOf<String, Any>(
                 "userId" to uid,
-                "phoneCountryCode" to phoneCountryCode,
-                "phoneNumber" to phoneNumber,
-                "phoneVerified" to phoneVerified,
-                "activeProfileId" to activeProfileId,
+                "email" to email,
+                "emailVerified" to true,
+                "displayName" to displayName,
+                "photoUrl" to photoUrl,
+                "activeProfileId" to "",
                 "profileCount" to 0L,
-                "isDarkMode" to isDarkMode,
+                "isDarkMode" to true,
+                "isOnline" to true,
+                "lastSeenAtMillis" to nowMs,
+                "activeSessionIds" to listOf(deviceSessionId),
+                "notificationSoundEnabled" to true,
+                "notificationVibrationEnabled" to true,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             docRef.set(payload).await()
         } else {
-            val updates = mapOf(
-                "phoneCountryCode" to phoneCountryCode,
-                "phoneNumber" to phoneNumber,
-                "phoneVerified" to phoneVerified,
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-            docRef.update(updates).await()
+            val currentSessions = (existing.get("activeSessionIds") as? List<*>)
+                ?.filterIsInstance<String>()
+                .orEmpty()
+            val updatedSessions = (currentSessions + deviceSessionId).distinct().takeLast(10)
+            docRef.update(
+                mapOf(
+                    "email" to email,
+                    "emailVerified" to true,
+                    "displayName" to displayName,
+                    "photoUrl" to photoUrl,
+                    "isOnline" to true,
+                    "lastSeenAtMillis" to nowMs,
+                    "activeSessionIds" to updatedSessions,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
         }
         Unit
     }.onFailure { e ->
         if (e is CancellationException) throw e
-        handleFirestoreError(e, OperationType.WRITE, "users/${auth.currentUser?.uid}")
+        handleFirestoreError(e, OperationType.WRITE, "users/${firebaseUser.uid}")
     }
 
-    suspend fun linkVerifiedPhoneToIdentity(
-        phoneCountryCode: String,
-        phoneNumber: String,
-        phoneVerified: Boolean = true
+    suspend fun updatePresence(
+        isOnline: Boolean,
+        deviceSessionId: String,
+        profileIds: List<String>
     ): Result<Unit> = runCatching {
-        val uid = requireUserId()
-        val cleanDigits = phoneNumber.filter(Char::isDigit).take(15)
-        val cleanCode = phoneCountryCode.trim().take(6).ifBlank { "+91" }
-        val e164 = "$cleanCode$cleanDigits".take(24)
-
+        val uid = auth.currentUser?.uid ?: return@runCatching
+        val nowMs = System.currentTimeMillis()
         val userRef = db.collection("users").document(uid)
-        val existingUser = userRef.get().await()
-        val myCredentials = db.collection("profile_credentials")
-            .whereEqualTo("ownerUid", uid)
-            .get()
-            .await()
+        val userSnap = userRef.get().await()
+        val currentSessions = (userSnap.get("activeSessionIds") as? List<*>)
+            ?.filterIsInstance<String>()
+            .orEmpty()
+        val updatedSessions = if (isOnline) {
+            (currentSessions + deviceSessionId).distinct().takeLast(10)
+        } else {
+            currentSessions.filter { it != deviceSessionId }
+        }
+        val effectivelyOnline = isOnline || updatedSessions.isNotEmpty()
 
         val batch = db.batch()
-        if (!existingUser.exists()) {
-            batch.set(
-                userRef,
-                mapOf(
-                    "userId" to uid,
-                    "phoneCountryCode" to cleanCode,
-                    "phoneNumber" to cleanDigits,
-                    "phoneVerified" to phoneVerified,
-                    "activeProfileId" to "",
-                    "profileCount" to 0L,
-                    "isDarkMode" to true,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            )
-        } else {
+        if (userSnap.exists()) {
             batch.update(
                 userRef,
                 mapOf(
-                    "phoneCountryCode" to cleanCode,
-                    "phoneNumber" to cleanDigits,
-                    "phoneVerified" to phoneVerified,
+                    "isOnline" to effectivelyOnline,
+                    "lastSeenAtMillis" to nowMs,
+                    "activeSessionIds" to updatedSessions,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             )
         }
-
-        myCredentials.documents.forEach { credDoc ->
+        profileIds.distinct().take(10).forEach { profileId ->
             batch.update(
-                credDoc.reference,
+                db.collection("profiles").document(profileId),
                 mapOf(
-                    "recoveryPhoneE164" to e164,
+                    "isOnline" to effectivelyOnline,
+                    "lastSeenAtMillis" to nowMs,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             )
         }
-
         batch.commit().await()
         Unit
     }.onFailure { e ->
         if (e is CancellationException) throw e
-        handleFirestoreError(e, OperationType.WRITE, "users/${auth.currentUser?.uid}")
+        handleFirestoreError(e, OperationType.UPDATE, "users/${auth.currentUser?.uid}")
     }
 
     suspend fun updateActiveProfileOnAccount(profileId: String): Result<Unit> = runCatching {
         val uid = requireUserId()
         val docRef = db.collection("users").document(uid)
-        docRef.set(
-            mapOf(
-                "activeProfileId" to profileId,
-                "updatedAt" to FieldValue.serverTimestamp()
-            ),
-            SetOptions.merge()
-        ).await()
+        val snap = docRef.get().await()
+        if (snap.exists()) {
+            docRef.update(
+                mapOf(
+                    "activeProfileId" to profileId,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
         Unit
     }.onFailure { e ->
         if (e is CancellationException) throw e
@@ -197,16 +207,75 @@ class VibeRepository(
 
     suspend fun updateThemePreference(isDarkMode: Boolean): Result<Unit> = runCatching {
         val uid = requireUserId()
-        db.collection("users").document(uid).update(
-            mapOf(
-                "isDarkMode" to isDarkMode,
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-        ).await()
+        val docRef = db.collection("users").document(uid)
+        val snap = docRef.get().await()
+        if (snap.exists()) {
+            docRef.update(
+                mapOf(
+                    "isDarkMode" to isDarkMode,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
         Unit
     }.onFailure { e ->
         if (e is CancellationException) throw e
         handleFirestoreError(e, OperationType.UPDATE, "users/${auth.currentUser?.uid}")
+    }
+
+    suspend fun updateNotificationPreferences(
+        soundEnabled: Boolean,
+        vibrationEnabled: Boolean
+    ): Result<Unit> = runCatching {
+        val uid = requireUserId()
+        val docRef = db.collection("users").document(uid)
+        val snap = docRef.get().await()
+        if (snap.exists()) {
+            docRef.update(
+                mapOf(
+                    "notificationSoundEnabled" to soundEnabled,
+                    "notificationVibrationEnabled" to vibrationEnabled,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
+        Unit
+    }.onFailure { e ->
+        if (e is CancellationException) throw e
+        handleFirestoreError(e, OperationType.UPDATE, "users/${auth.currentUser?.uid}")
+    }
+
+    suspend fun registerDeviceToken(token: String, deviceLabel: String): Result<Unit> = runCatching {
+        val uid = requireUserId()
+        val cleanToken = token.trim().take(512)
+        if (cleanToken.isBlank()) return@runCatching
+        val tokenId = "tok_${uid.take(24)}_${cleanToken.hashCode().toUInt()}"
+        val ref = db.collection("device_tokens").document(tokenId)
+        val existing = ref.get().await()
+        if (existing.exists()) {
+            ref.update(
+                mapOf(
+                    "token" to cleanToken,
+                    "deviceLabel" to deviceLabel.take(80),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        } else {
+            ref.set(
+                mapOf(
+                    "userId" to uid,
+                    "token" to cleanToken,
+                    "platform" to "android",
+                    "deviceLabel" to deviceLabel.take(80),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
+        Unit
+    }.onFailure { e ->
+        if (e is CancellationException) throw e
+        handleFirestoreError(e, OperationType.WRITE, "device_tokens")
     }
 
     // ==================== MULTI-PROFILE SYSTEM ====================
@@ -277,10 +346,11 @@ class VibeRepository(
         cardTheme: String,
         moodStatus: String,
         moodEmoji: String,
-        password: String = "",
-        recoveryPhoneE164: String = ""
+        password: String = ""
     ): Result<String> = runCatching {
-        val uid = requireUserId()
+        val user = auth.currentUser ?: throw IllegalStateException("User must be signed in.")
+        val uid = user.uid
+        val googleEmail = user.email?.trim()?.lowercase().orEmpty()
         val cleanUsername = username.trim().lowercase().replace("@", "").replace(" ", "_")
         require(cleanUsername.length in 3..30) { "Username must be 3-30 characters." }
         require(Regex("^[a-z0-9_.]+$").matches(cleanUsername)) {
@@ -290,16 +360,14 @@ class VibeRepository(
             require(password.length >= 6) { "Password must be at least 6 characters." }
         }
 
-        // Enforce platform abuse limit (max 10 profiles per verified account)
         val existingMyProfiles = db.collection("profiles")
             .whereEqualTo("ownerUid", uid)
             .get()
             .await()
         require(existingMyProfiles.size() < 10) {
-            "Maximum limit of 10 profiles per mobile account reached."
+            "Maximum limit of 10 profiles per Google account reached."
         }
 
-        // Check username uniqueness in atomic registry and active profiles
         val reservationRef = db.collection("usernames").document(cleanUsername)
         val existingReservation = reservationRef.get().await()
         require(!existingReservation.exists()) { "Username @$cleanUsername is already taken." }
@@ -316,18 +384,15 @@ class VibeRepository(
         val credRef = db.collection("profile_credentials").document(profileId)
         val userRef = db.collection("users").document(uid)
         val userDoc = userRef.get().await()
-
-        val resolvedRecoveryPhone = recoveryPhoneE164.ifBlank {
-            val cc = userDoc.getString("phoneCountryCode").orEmpty()
-            val num = userDoc.getString("phoneNumber").orEmpty()
-            if (num.isNotBlank()) "$cc$num" else ""
-        }.take(24)
+        val nowMs = System.currentTimeMillis()
 
         val hashed = if (password.isNotEmpty()) {
             PasswordSecurity.hashPassword(password)
         } else {
             PasswordSecurity.HashedPassword(hashBase64 = "", saltBase64 = "")
         }
+
+        val resolvedAvatar = avatarImage.ifBlank { user.photoUrl?.toString().orEmpty() }
 
         val payload = hashMapOf<String, Any>(
             "ownerUid" to uid,
@@ -342,6 +407,7 @@ class VibeRepository(
             "anonymousDiscovery" to false,
             "isDeactivated" to false,
             "isOnline" to true,
+            "lastSeenAtMillis" to nowMs,
             "followersCount" to 0L,
             "followingCount" to 0L,
             "postsCount" to 0L,
@@ -349,8 +415,8 @@ class VibeRepository(
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp()
         )
-        if (avatarImage.isNotBlank()) {
-            payload["avatarImage"] = avatarImage
+        if (resolvedAvatar.isNotBlank()) {
+            payload["avatarImage"] = resolvedAvatar
         }
 
         val credentialPayload = hashMapOf<String, Any>(
@@ -359,7 +425,7 @@ class VibeRepository(
             "username" to cleanUsername,
             "passwordHash" to hashed.hashBase64,
             "passwordSalt" to hashed.saltBase64,
-            "recoveryPhoneE164" to resolvedRecoveryPhone,
+            "recoveryEmail" to googleEmail.take(160),
             "isLoggedOut" to false,
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp()
@@ -382,6 +448,8 @@ class VibeRepository(
                 mapOf(
                     "activeProfileId" to profileId,
                     "profileCount" to (existingMyProfiles.size() + 1).toLong(),
+                    "isOnline" to true,
+                    "lastSeenAtMillis" to nowMs,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             )
@@ -390,12 +458,18 @@ class VibeRepository(
                 userRef,
                 mapOf(
                     "userId" to uid,
-                    "phoneCountryCode" to "+91",
-                    "phoneNumber" to "",
-                    "phoneVerified" to false,
+                    "email" to googleEmail.ifBlank { "verified@hidu.app" },
+                    "emailVerified" to user.isEmailVerified,
+                    "displayName" to user.displayName.orEmpty().take(80),
+                    "photoUrl" to user.photoUrl?.toString().orEmpty().take(512),
                     "activeProfileId" to profileId,
                     "profileCount" to 1L,
                     "isDarkMode" to true,
+                    "isOnline" to true,
+                    "lastSeenAtMillis" to nowMs,
+                    "activeSessionIds" to emptyList<String>(),
+                    "notificationSoundEnabled" to true,
+                    "notificationVibrationEnabled" to true,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -427,9 +501,9 @@ class VibeRepository(
         if (matched == null) {
             val reservation = db.collection("usernames").document(clean).get().await()
             if (reservation.exists()) {
-                throw IllegalArgumentException("@$clean belongs to a different verified mobile/Google identity.")
+                throw IllegalArgumentException("@$clean belongs to a different Google account.")
             } else {
-                throw IllegalArgumentException("No HIDU account found for @$clean.")
+                throw IllegalArgumentException("No HIDU profile found for @$clean.")
             }
         }
 
@@ -448,7 +522,6 @@ class VibeRepository(
                 ).await()
             }
         } else {
-            // Legacy profile without password yet -> bind this password securely on first login
             val hashed = PasswordSecurity.hashPassword(password)
             db.collection("profile_credentials").document(matched.id).set(
                 mapOf(
@@ -457,6 +530,7 @@ class VibeRepository(
                     "username" to clean,
                     "passwordHash" to hashed.hashBase64,
                     "passwordSalt" to hashed.saltBase64,
+                    "recoveryEmail" to auth.currentUser?.email.orEmpty().lowercase().take(160),
                     "isLoggedOut" to false,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -464,14 +538,16 @@ class VibeRepository(
             ).await()
         }
 
-        db.collection("users").document(uid).set(
-            mapOf(
-                "userId" to uid,
-                "activeProfileId" to matched.id,
-                "updatedAt" to FieldValue.serverTimestamp()
-            ),
-            SetOptions.merge()
-        ).await()
+        val userRef = db.collection("users").document(uid)
+        val userSnap = userRef.get().await()
+        if (userSnap.exists()) {
+            userRef.update(
+                mapOf(
+                    "activeProfileId" to matched.id,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
         matched
     }.onFailure { e ->
         if (e is CancellationException) throw e
@@ -479,7 +555,7 @@ class VibeRepository(
     }
 
     suspend fun logoutIndividualProfile(profileId: String): Result<Unit> = runCatching {
-        val uid = requireUserId()
+        requireUserId()
         val credRef = db.collection("profile_credentials").document(profileId)
         val credSnap = credRef.get().await()
         if (credSnap.exists()) {
@@ -496,23 +572,22 @@ class VibeRepository(
         handleFirestoreError(e, OperationType.UPDATE, "profile_credentials/$profileId")
     }
 
-    suspend fun recoverProfilePassword(
+    suspend fun recoverProfilePasswordWithGoogleEmail(
         username: String,
         newPassword: String,
-        mobileDigitsInput: String
+        confirmedEmail: String
     ): Result<VibeProfile> = runCatching {
-        val uid = requireUserId()
+        val user = auth.currentUser ?: throw IllegalStateException("User must be signed in.")
+        val uid = user.uid
+        require(user.isEmailVerified) { "Your Google account email must be verified first." }
         val clean = username.trim().lowercase().replace("@", "")
         require(clean.length in 3..30) { "Enter a valid username." }
         require(newPassword.length >= 6) { "New password must be at least 6 characters." }
-        val cleanInputDigits = mobileDigitsInput.filter(Char::isDigit)
-        require(cleanInputDigits.length >= 7) { "Enter your verified mobile number." }
 
-        val userDoc = db.collection("users").document(uid).get().await()
-        val savedNumber = userDoc.getString("phoneNumber").orEmpty().filter(Char::isDigit)
-        val savedFull = (userDoc.getString("phoneCountryCode").orEmpty() + savedNumber).filter(Char::isDigit)
-        require(savedNumber.isNotBlank() && (cleanInputDigits == savedNumber || cleanInputDigits == savedFull)) {
-            "Mobile number does not match the verified recovery number on this account."
+        val signedInEmail = user.email?.trim()?.lowercase().orEmpty()
+        val inputEmail = confirmedEmail.trim().lowercase()
+        require(signedInEmail.isNotBlank() && inputEmail == signedInEmail) {
+            "Email does not match your signed-in verified Google account ($signedInEmail)."
         }
 
         val myProfiles = db.collection("profiles")
@@ -521,18 +596,17 @@ class VibeRepository(
             .await()
             .toObjects(VibeProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
         val target = myProfiles.firstOrNull { it.username == clean }
-            ?: throw IllegalArgumentException("No HIDU account @$clean found under this mobile number.")
+            ?: throw IllegalArgumentException("No HIDU profile @$clean found under your Google account.")
 
         val hashed = PasswordSecurity.hashPassword(newPassword)
         val credRef = db.collection("profile_credentials").document(target.id)
         val existingCred = credRef.get().await()
-        val resolvedRecoveryPhone = "${userDoc.getString("phoneCountryCode").orEmpty()}$savedNumber".take(24)
         if (existingCred.exists()) {
             credRef.update(
                 mapOf(
                     "passwordHash" to hashed.hashBase64,
                     "passwordSalt" to hashed.saltBase64,
-                    "recoveryPhoneE164" to resolvedRecoveryPhone,
+                    "recoveryEmail" to signedInEmail.take(160),
                     "isLoggedOut" to false,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -545,7 +619,7 @@ class VibeRepository(
                     "username" to clean,
                     "passwordHash" to hashed.hashBase64,
                     "passwordSalt" to hashed.saltBase64,
-                    "recoveryPhoneE164" to resolvedRecoveryPhone,
+                    "recoveryEmail" to signedInEmail.take(160),
                     "isLoggedOut" to false,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -633,6 +707,7 @@ class VibeRepository(
             mapOf(
                 "isDeactivated" to deactivated,
                 "isOnline" to !deactivated,
+                "lastSeenAtMillis" to System.currentTimeMillis(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
         ).await()
@@ -1213,7 +1288,8 @@ class VibeRepository(
         mediaData: String = "",
         voiceDurationSec: Long = 0L,
         replyTo: ChatMessage? = null,
-        forwardedFrom: String = ""
+        forwardedFrom: String = "",
+        recipientProfiles: List<VibeProfile> = emptyList()
     ): Result<Unit> = runCatching {
         val uid = requireUserId()
         val msgId = "msg_${UUID.randomUUID().toString().replace("-", "").take(16)}"
@@ -1234,6 +1310,7 @@ class VibeRepository(
             "mediaType" to mediaType,
             "voiceDurationSec" to voiceDurationSec,
             "reactions" to emptyMap<String, String>(),
+            "deliveredToProfileIds" to listOf(senderProfile.id),
             "readByProfileIds" to listOf(senderProfile.id),
             "expiresAtMillis" to expiresAt,
             "createdAt" to FieldValue.serverTimestamp(),
@@ -1268,6 +1345,27 @@ class VibeRepository(
             )
         )
         batch.commit().await()
+
+        // Notify other participants for real-time OS & in-app notifications
+        val notifType = if (replyTo != null) "reply" else "message"
+        val notifBody = if (replyTo != null) {
+            "@${senderProfile.username} replied: $preview"
+        } else {
+            "@${senderProfile.username}: $preview"
+        }
+        recipientProfiles
+            .filter { it.id != senderProfile.id && it.ownerUid != uid }
+            .take(5)
+            .forEach { recipient ->
+                createNotification(
+                    actorProfile = senderProfile,
+                    targetOwnerUid = recipient.ownerUid,
+                    targetProfileId = recipient.id,
+                    type = notifType,
+                    message = notifBody.take(240),
+                    conversationId = conversation.id
+                )
+            }
         Unit
     }.onFailure { e ->
         if (e is CancellationException) throw e
@@ -1298,6 +1396,35 @@ class VibeRepository(
         handleFirestoreError(e, OperationType.UPDATE, "conversations/${conversation.id}")
     }
 
+    suspend fun markMessagesDelivered(
+        conversationId: String,
+        messages: List<ChatMessage>,
+        receiverProfileId: String
+    ): Result<Unit> = runCatching {
+        requireUserId()
+        val undelivered = messages.filter {
+            it.senderProfileId != receiverProfileId && receiverProfileId !in it.deliveredToProfileIds
+        }
+        if (undelivered.isEmpty()) return@runCatching
+        val batch = db.batch()
+        undelivered.take(25).forEach { msg ->
+            val msgRef = db.collection("conversations").document(conversationId)
+                .collection("messages").document(msg.id)
+            batch.update(
+                msgRef,
+                mapOf(
+                    "deliveredToProfileIds" to (msg.deliveredToProfileIds + receiverProfileId).distinct().take(20),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+        }
+        batch.commit().await()
+        Unit
+    }.onFailure { e ->
+        if (e is CancellationException) throw e
+        handleFirestoreError(e, OperationType.UPDATE, "conversations/$conversationId/messages")
+    }
+
     suspend fun markMessagesAsRead(
         conversationId: String,
         messages: List<ChatMessage>,
@@ -1305,7 +1432,8 @@ class VibeRepository(
     ): Result<Unit> = runCatching {
         requireUserId()
         val unread = messages.filter {
-            it.senderProfileId != readerProfileId && readerProfileId !in it.readByProfileIds
+            it.senderProfileId != readerProfileId &&
+                (readerProfileId !in it.readByProfileIds || readerProfileId !in it.deliveredToProfileIds)
         }
         if (unread.isEmpty()) return@runCatching
         val batch = db.batch()
@@ -1315,6 +1443,7 @@ class VibeRepository(
             batch.update(
                 msgRef,
                 mapOf(
+                    "deliveredToProfileIds" to (msg.deliveredToProfileIds + readerProfileId).distinct().take(20),
                     "readByProfileIds" to (msg.readByProfileIds + readerProfileId).distinct().take(20),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -1386,6 +1515,230 @@ class VibeRepository(
     }.onFailure { e ->
         if (e is CancellationException) throw e
         handleFirestoreError(e, OperationType.DELETE, "conversations/$conversationId/messages/$messageId")
+    }
+
+    // ==================== REAL-TIME WEBRTC CALL SIGNALING & HISTORY ====================
+
+    suspend fun createCallSession(
+        callerProfile: VibeProfile,
+        calleeProfile: VibeProfile,
+        conversationId: String,
+        callType: String,
+        offerSdp: String
+    ): Result<CallSession> = runCatching {
+        val uid = requireUserId()
+        val callId = "call_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+        val participants = listOf(uid, calleeProfile.ownerUid).distinct()
+        val nowMs = System.currentTimeMillis()
+        val payload = hashMapOf<String, Any>(
+            "callerUid" to uid,
+            "calleeUid" to calleeProfile.ownerUid,
+            "participantUids" to participants,
+            "callerProfileId" to callerProfile.id,
+            "calleeProfileId" to calleeProfile.id,
+            "callerName" to callerProfile.displayName.take(60),
+            "calleeName" to calleeProfile.displayName.take(60),
+            "conversationId" to conversationId.take(128),
+            "callType" to callType,
+            "status" to "ringing",
+            "offerSdp" to offerSdp.take(50000),
+            "answerSdp" to "",
+            "startedAtMillis" to nowMs,
+            "endedAtMillis" to 0L,
+            "durationSeconds" to 0L,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        if (callerProfile.avatarImage.isNotBlank()) payload["callerAvatar"] = callerProfile.avatarImage
+        if (calleeProfile.avatarImage.isNotBlank()) payload["calleeAvatar"] = calleeProfile.avatarImage
+
+        db.collection("calls").document(callId).set(payload).await()
+
+        createNotification(
+            actorProfile = callerProfile,
+            targetOwnerUid = calleeProfile.ownerUid,
+            targetProfileId = calleeProfile.id,
+            type = "incoming_call",
+            message = if (callType == "video") "Incoming video call from ${callerProfile.displayName}"
+            else "Incoming voice call from ${callerProfile.displayName}",
+            conversationId = conversationId,
+            callId = callId
+        )
+
+        CallSession(
+            id = callId,
+            callerUid = uid,
+            calleeUid = calleeProfile.ownerUid,
+            participantUids = participants,
+            callerProfileId = callerProfile.id,
+            calleeProfileId = calleeProfile.id,
+            callerName = callerProfile.displayName,
+            callerAvatar = callerProfile.avatarImage,
+            calleeName = calleeProfile.displayName,
+            calleeAvatar = calleeProfile.avatarImage,
+            conversationId = conversationId,
+            callType = callType,
+            status = "ringing",
+            offerSdp = offerSdp,
+            startedAtMillis = nowMs
+        )
+    }.onFailure { e ->
+        if (e is CancellationException) throw e
+        handleFirestoreError(e, OperationType.CREATE, "calls")
+    }
+
+    fun observeIncomingCalls(uid: String): Flow<List<CallSession>> = flow {
+        val path = "calls"
+        emitAll(
+            db.collection(path)
+                .whereArrayContains("participantUids", uid)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(CallSession::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .filter { it.calleeUid == uid && it.status == "ringing" }
+                        .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .wrapFirestoreCatch(OperationType.LIST, path, uid)
+        )
+    }
+
+    fun observeCallSession(uid: String, callId: String): Flow<CallSession?> = flow {
+        val path = "calls/$callId"
+        emitAll(
+            db.collection("calls").document(callId)
+                .snapshots()
+                .map { snap ->
+                    if (snap.exists()) {
+                        snap.toObject(CallSession::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    } else null
+                }
+                .wrapFirestoreCatch(OperationType.GET, path, uid)
+        )
+    }
+
+    fun observeCallHistory(uid: String): Flow<List<CallSession>> = flow {
+        val path = "calls"
+        emitAll(
+            db.collection(path)
+                .whereArrayContains("participantUids", uid)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(CallSession::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                        .take(50)
+                }
+                .wrapFirestoreCatch(OperationType.LIST, path, uid)
+        )
+    }
+
+    suspend fun acceptCallWithAnswer(callId: String, answerSdp: String): Result<Unit> = runCatching {
+        requireUserId()
+        db.collection("calls").document(callId).update(
+            mapOf(
+                "status" to "accepted",
+                "answerSdp" to answerSdp.take(50000),
+                "startedAtMillis" to System.currentTimeMillis(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+        Unit
+    }.onFailure { e ->
+        if (e is CancellationException) throw e
+        handleFirestoreError(e, OperationType.UPDATE, "calls/$callId")
+    }
+
+    suspend fun updateCallStatus(
+        callId: String,
+        status: String,
+        durationSeconds: Long = 0L
+    ): Result<Unit> = runCatching {
+        requireUserId()
+        val updates = mutableMapOf<String, Any>(
+            "status" to status,
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        if (status in listOf("ended", "rejected", "busy", "missed")) {
+            updates["endedAtMillis"] = System.currentTimeMillis()
+            updates["durationSeconds"] = durationSeconds.coerceAtLeast(0L)
+        }
+        db.collection("calls").document(callId).update(updates).await()
+        Unit
+    }.onFailure { e ->
+        if (e is CancellationException) throw e
+        handleFirestoreError(e, OperationType.UPDATE, "calls/$callId")
+    }
+
+    suspend fun addIceCandidate(
+        callId: String,
+        collectionName: String,
+        participantUids: List<String>,
+        sdpMid: String,
+        sdpMLineIndex: Int,
+        candidate: String
+    ): Result<Unit> = runCatching {
+        val uid = requireUserId()
+        val candId = "ice_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+        db.collection("calls").document(callId)
+            .collection(collectionName)
+            .document(candId)
+            .set(
+                mapOf(
+                    "participantUids" to participantUids.take(2),
+                    "senderUid" to uid,
+                    "sdpMid" to sdpMid.take(64),
+                    "sdpMLineIndex" to sdpMLineIndex.coerceIn(0, 32),
+                    "candidate" to candidate.take(4000),
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        Unit
+    }.onFailure { e ->
+        if (e is CancellationException) throw e
+        handleFirestoreError(e, OperationType.CREATE, "calls/$callId/$collectionName")
+    }
+
+    fun observeIceCandidates(
+        uid: String,
+        callId: String,
+        collectionName: String
+    ): Flow<List<IceCandidateRecord>> = flow {
+        val path = "calls/$callId/$collectionName"
+        emitAll(
+            db.collection("calls").document(callId)
+                .collection(collectionName)
+                .whereArrayContains("participantUids", uid)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(IceCandidateRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .wrapFirestoreCatch(OperationType.LIST, path, uid)
+        )
+    }
+
+    suspend fun createMissedCallNotification(session: CallSession) {
+        val uid = auth.currentUser?.uid ?: return
+        val notifId = "ntf_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+        val safeHandle = session.callerName.lowercase().filter { it.isLetterOrDigit() || it == '_' }.ifBlank { "hidu_user" }.take(30)
+        val label = if (session.callType == "video") "Missed video call from ${session.callerName}"
+        else "Missed voice call from ${session.callerName}"
+        runCatching {
+            db.collection("notifications").document(notifId).set(
+                mapOf(
+                    "actorUid" to uid,
+                    "actorProfileId" to session.callerProfileId,
+                    "actorUsername" to safeHandle.padEnd(3, '0'),
+                    "targetOwnerUid" to session.calleeUid,
+                    "targetProfileId" to session.calleeProfileId,
+                    "type" to "missed_call",
+                    "message" to label.take(240),
+                    "conversationId" to session.conversationId.take(128),
+                    "callId" to session.id.take(128),
+                    "isRead" to false,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
     }
 
     // ==================== LIVE AUDIO HANGOUT ROOMS ====================
@@ -1534,25 +1887,29 @@ class VibeRepository(
         targetOwnerUid: String,
         targetProfileId: String,
         type: String,
-        message: String
+        message: String,
+        conversationId: String = "",
+        callId: String = ""
     ) {
         val uid = auth.currentUser?.uid ?: return
         val notifId = "ntf_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+        val payload = hashMapOf<String, Any>(
+            "actorUid" to uid,
+            "actorProfileId" to actorProfile.id,
+            "actorUsername" to actorProfile.username,
+            "targetOwnerUid" to targetOwnerUid,
+            "targetProfileId" to targetProfileId,
+            "type" to type,
+            "message" to message.take(240),
+            "isRead" to false,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        if (conversationId.isNotBlank()) payload["conversationId"] = conversationId.take(128)
+        if (callId.isNotBlank()) payload["callId"] = callId.take(128)
+
         runCatching {
-            db.collection("notifications").document(notifId).set(
-                mapOf(
-                    "actorUid" to uid,
-                    "actorProfileId" to actorProfile.id,
-                    "actorUsername" to actorProfile.username,
-                    "targetOwnerUid" to targetOwnerUid,
-                    "targetProfileId" to targetProfileId,
-                    "type" to type,
-                    "message" to message.take(240),
-                    "isRead" to false,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            db.collection("notifications").document(notifId).set(payload).await()
         }.onFailure { e ->
             if (e is CancellationException) throw e
             handleFirestoreError(e, OperationType.CREATE, "notifications/$notifId")

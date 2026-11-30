@@ -56,7 +56,8 @@ class ChatViewModel(
         mediaData: String = "",
         voiceDurationSec: Long = 0L,
         replyTo: ChatMessage? = null,
-        forwardedFrom: String = ""
+        forwardedFrom: String = "",
+        recipientProfiles: List<VibeProfile> = emptyList()
     ) {
         viewModelScope.launch {
             repository.sendMessage(
@@ -67,7 +68,8 @@ class ChatViewModel(
                 mediaData = mediaData,
                 voiceDurationSec = voiceDurationSec,
                 replyTo = replyTo,
-                forwardedFrom = forwardedFrom
+                forwardedFrom = forwardedFrom,
+                recipientProfiles = recipientProfiles
             )
         }
     }
@@ -75,6 +77,12 @@ class ChatViewModel(
     fun updateTyping(conversation: Conversation, profileId: String, isTyping: Boolean) {
         viewModelScope.launch {
             repository.updateTypingStatus(conversation, profileId, isTyping)
+        }
+    }
+
+    fun markDelivered(messages: List<ChatMessage>, receiverProfileId: String) {
+        viewModelScope.launch {
+            repository.markMessagesDelivered(conversationId, messages, receiverProfileId)
         }
     }
 

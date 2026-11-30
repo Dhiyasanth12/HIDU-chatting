@@ -313,17 +313,23 @@ fun ExploreScreen(
                         modifier = Modifier.padding(14.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        val creatorOnline = !creator.anonymousDiscovery && creator.isCurrentlyOnline()
                         ProfileAvatar(
                             avatarImage = if (creator.anonymousDiscovery) "" else creator.avatarImage,
                             avatarEmoji = if (creator.anonymousDiscovery) "🎭" else creator.avatarEmoji,
                             cardTheme = creator.cardTheme,
                             size = 52.dp,
-                            isOnline = creator.isOnline
+                            isOnline = creatorOnline
                         )
                         Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(displayTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            Text("@$displayHandle • ${creator.followersCount} followers", style = MaterialTheme.typography.labelSmall, color = NeonViolet)
+                            val presencePart = if (creator.anonymousDiscovery) "" else " • ${creator.formattedPresence()}"
+                            Text(
+                                "@$displayHandle • ${creator.followersCount} followers$presencePart",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (creatorOnline) com.example.ui.theme.EmeraldCloseFriend else NeonViolet
+                            )
                             if (creator.bio.isNotBlank() && !creator.anonymousDiscovery) {
                                 Text(creator.bio, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }

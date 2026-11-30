@@ -69,6 +69,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.model.VibeMoodOptions
 import com.example.data.model.VibeProfile
@@ -101,6 +102,7 @@ fun ProfileAvatar(
     val decoded = remember(avatarImage) {
         if (avatarImage.startsWith("data:image")) ImageUtils.decodeDataUriToImageBitmap(avatarImage) else null
     }
+    val isRemoteUrl = avatarImage.startsWith("http://") || avatarImage.startsWith("https://")
 
     Box(modifier = modifier.size(size)) {
         Box(
@@ -117,18 +119,29 @@ fun ProfileAvatar(
                 .background(Brush.linearGradient(listOf(style.primary, style.secondary))),
             contentAlignment = Alignment.Center
         ) {
-            if (decoded != null) {
-                Image(
-                    bitmap = decoded,
-                    contentDescription = "Profile avatar",
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop
-                )
-            } else {
-                Text(
-                    text = avatarEmoji.ifBlank { "⚡" },
-                    fontSize = (size.value * 0.42f).sp
-                )
+            when {
+                decoded != null -> {
+                    Image(
+                        bitmap = decoded,
+                        contentDescription = "Profile avatar",
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop
+                    )
+                }
+                isRemoteUrl -> {
+                    AsyncImage(
+                        model = avatarImage,
+                        contentDescription = "Google profile avatar",
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop
+                    )
+                }
+                else -> {
+                    Text(
+                        text = avatarEmoji.ifBlank { "⚡" },
+                        fontSize = (size.value * 0.42f).sp
+                    )
+                }
             }
         }
         if (isOnline) {
@@ -137,7 +150,7 @@ fun ProfileAvatar(
                     .size((size.value * 0.26f).dp.coerceAtLeast(10.dp))
                     .align(Alignment.BottomEnd)
                     .clip(CircleShape)
-                    .background(CyberCyan)
+                    .background(EmeraldCloseFriend)
                     .border(2.dp, MaterialTheme.colorScheme.background, CircleShape)
             )
         }
@@ -186,6 +199,14 @@ fun MediaContentView(
                 )
             }
         }
+        mediaData.startsWith("http://") || mediaData.startsWith("https://") -> {
+            AsyncImage(
+                model = mediaData,
+                contentDescription = contentDescription,
+                modifier = modifier,
+                contentScale = ContentScale.Crop
+            )
+        }
     }
 }
 
@@ -217,6 +238,8 @@ fun AnimatedVibeProfileCard(
         start = Offset(shimmerOffset * 0.2f, 0f),
         end = Offset(600f + shimmerOffset * 0.4f, 500f)
     )
+    val onlineNow = profile.isCurrentlyOnline()
+    val presenceLabel = profile.formattedPresence()
 
     Box(
         modifier = modifier
@@ -238,7 +261,7 @@ fun AnimatedVibeProfileCard(
                         avatarEmoji = profile.avatarEmoji,
                         cardTheme = profile.cardTheme,
                         size = 64.dp,
-                        isOnline = profile.isOnline,
+                        isOnline = onlineNow,
                         hasStoryRing = true
                     )
                     Spacer(Modifier.width(14.dp))
@@ -250,9 +273,9 @@ fun AnimatedVibeProfileCard(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "@${profile.username}",
+                            text = "@${profile.username} • $presenceLabel",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = Color.White.copy(alpha = 0.8f)
+                            color = if (onlineNow) EmeraldCloseFriend else Color.White.copy(alpha = 0.82f)
                         )
                         if (profile.anonymousDiscovery) {
                             Spacer(Modifier.height(4.dp))
@@ -378,7 +401,7 @@ fun ProfileSwitcherSheet(
     profiles: List<VibeProfile>,
     loggedOutProfileIds: Set<String>,
     activeProfileId: String?,
-    phoneDisplay: String,
+    googleEmail: String,
     onSelectProfile: (VibeProfile) -> Unit,
     onLoginToProfile: (VibeProfile) -> Unit,
     onLogoutProfile: (VibeProfile) -> Unit,
@@ -404,9 +427,9 @@ fun ProfileSwitcherSheet(
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.Bold
             )
-            if (phoneDisplay.isNotBlank()) {
+            if (googleEmail.isNotBlank()) {
                 Text(
-                    text = "Verified Mobile: $phoneDisplay • Switch, add or log out per account",
+                    text = "Verified Google Account: $googleEmail",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -450,7 +473,7 @@ fun ProfileSwitcherSheet(
                                 avatarEmoji = profile.avatarEmoji,
                                 cardTheme = profile.cardTheme,
                                 size = 46.dp,
-                                isOnline = !profile.isDeactivated && !isLoggedOut
+                                isOnline = profile.isCurrentlyOnline() && !isLoggedOut
                             )
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
@@ -565,7 +588,7 @@ fun ProfileSwitcherSheet(
                 ) {
                     Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Create Account", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("Create Profile", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 OutlinedButton(
                     onClick = {
@@ -579,7 +602,7 @@ fun ProfileSwitcherSheet(
                 ) {
                     Icon(Icons.AutoMirrored.Filled.Login, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Log In Account", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("Log In Profile", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
 
@@ -596,7 +619,7 @@ fun ProfileSwitcherSheet(
             ) {
                 Icon(Icons.Default.ManageAccounts, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Manage All Accounts & Recovery")
+                Text("Manage Google Account & Profiles")
             }
         }
     }

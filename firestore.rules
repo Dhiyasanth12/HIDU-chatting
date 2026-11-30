@@ -35,12 +35,18 @@ service cloud.firestore {
     // --- VALIDATION BLUEPRINTS ---
     function isValidUserAccount(data) {
       return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
-             data.phoneCountryCode is string && data.phoneCountryCode.size() >= 2 && data.phoneCountryCode.size() <= 6 &&
-             data.phoneNumber is string && data.phoneNumber.size() <= 20 &&
-             data.phoneVerified is bool &&
+             data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+             data.emailVerified == true &&
+             (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 80)) &&
+             (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 512)) &&
              (!('activeProfileId' in data) || (data.activeProfileId is string && data.activeProfileId.size() <= 128)) &&
              data.profileCount is int && data.profileCount >= 0 && data.profileCount <= 10 &&
              (!('isDarkMode' in data) || data.isDarkMode is bool) &&
+             (!('isOnline' in data) || data.isOnline is bool) &&
+             (!('lastSeenAtMillis' in data) || (data.lastSeenAtMillis is int && data.lastSeenAtMillis >= 0)) &&
+             (!('activeSessionIds' in data) || isBoundedStringList(data.activeSessionIds, 10)) &&
+             (!('notificationSoundEnabled' in data) || data.notificationSoundEnabled is bool) &&
+             (!('notificationVibrationEnabled' in data) || data.notificationVibrationEnabled is bool) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -60,6 +66,7 @@ service cloud.firestore {
              data.anonymousDiscovery is bool &&
              data.isDeactivated is bool &&
              data.isOnline is bool &&
+             (!('lastSeenAtMillis' in data) || (data.lastSeenAtMillis is int && data.lastSeenAtMillis >= 0)) &&
              data.followersCount is int && data.followersCount >= 0 &&
              data.followingCount is int && data.followingCount >= 0 &&
              data.postsCount is int && data.postsCount >= 0 &&
@@ -116,7 +123,7 @@ service cloud.firestore {
              isValidUsernameId(data.username) &&
              data.passwordHash is string && data.passwordHash.size() <= 256 &&
              data.passwordSalt is string && data.passwordSalt.size() <= 128 &&
-             (!('recoveryPhoneE164' in data) || (data.recoveryPhoneE164 is string && data.recoveryPhoneE164.size() <= 24)) &&
+             (!('recoveryEmail' in data) || (data.recoveryEmail is string && data.recoveryEmail.size() <= 160)) &&
              data.isLoggedOut is bool &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
@@ -183,6 +190,7 @@ service cloud.firestore {
              (!('replyToPreview' in data) || (data.replyToPreview is string && data.replyToPreview.size() <= 200)) &&
              (!('forwardedFrom' in data) || (data.forwardedFrom is string && data.forwardedFrom.size() <= 60)) &&
              (!('reactions' in data) || data.reactions is map) &&
+             (!('deliveredToProfileIds' in data) || isBoundedStringList(data.deliveredToProfileIds, 20)) &&
              (!('readByProfileIds' in data) || isBoundedStringList(data.readByProfileIds, 20)) &&
              data.expiresAtMillis is int && data.expiresAtMillis >= 0 &&
              isValidTimestamp(data.createdAt) &&
@@ -210,24 +218,66 @@ service cloud.firestore {
              data.actorUsername is string && data.actorUsername.size() >= 3 && data.actorUsername.size() <= 30 &&
              data.targetOwnerUid is string && data.targetOwnerUid.size() >= 1 && data.targetOwnerUid.size() <= 128 &&
              data.targetProfileId is string && isValidId(data.targetProfileId) &&
-             data.type in ['like', 'comment', 'follow', 'mention', 'streak', 'room'] &&
+             data.type in ['like', 'comment', 'follow', 'mention', 'streak', 'room', 'message', 'reply', 'incoming_call', 'missed_call'] &&
              data.message is string && data.message.size() >= 1 && data.message.size() <= 240 &&
+             (!('conversationId' in data) || (data.conversationId is string && data.conversationId.size() <= 128)) &&
+             (!('callId' in data) || (data.callId is string && data.callId.size() <= 128)) &&
              data.isRead is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCallSession(data) {
+      return data.callerUid is string && data.callerUid.size() >= 1 && data.callerUid.size() <= 128 &&
+             data.calleeUid is string && data.calleeUid.size() >= 1 && data.calleeUid.size() <= 128 &&
+             isBoundedStringList(data.participantUids, 2) && data.participantUids.size() >= 1 &&
+             data.callerProfileId is string && isValidId(data.callerProfileId) &&
+             data.calleeProfileId is string && isValidId(data.calleeProfileId) &&
+             data.callerName is string && data.callerName.size() >= 1 && data.callerName.size() <= 60 &&
+             (!('callerAvatar' in data) || (data.callerAvatar is string && data.callerAvatar.size() <= 250000)) &&
+             data.calleeName is string && data.calleeName.size() >= 1 && data.calleeName.size() <= 60 &&
+             (!('calleeAvatar' in data) || (data.calleeAvatar is string && data.calleeAvatar.size() <= 250000)) &&
+             (!('conversationId' in data) || (data.conversationId is string && data.conversationId.size() <= 128)) &&
+             data.callType in ['voice', 'video'] &&
+             data.status in ['ringing', 'accepted', 'rejected', 'busy', 'ended', 'missed'] &&
+             (!('offerSdp' in data) || (data.offerSdp is string && data.offerSdp.size() <= 50000)) &&
+             (!('answerSdp' in data) || (data.answerSdp is string && data.answerSdp.size() <= 50000)) &&
+             (!('startedAtMillis' in data) || (data.startedAtMillis is int && data.startedAtMillis >= 0)) &&
+             (!('endedAtMillis' in data) || (data.endedAtMillis is int && data.endedAtMillis >= 0)) &&
+             (!('durationSeconds' in data) || (data.durationSeconds is int && data.durationSeconds >= 0)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidIceCandidate(data) {
+      return isBoundedStringList(data.participantUids, 2) && data.participantUids.size() >= 1 &&
+             data.senderUid is string && data.senderUid.size() >= 1 && data.senderUid.size() <= 128 &&
+             data.sdpMid is string && data.sdpMid.size() <= 64 &&
+             data.sdpMLineIndex is int && data.sdpMLineIndex >= 0 && data.sdpMLineIndex <= 32 &&
+             data.candidate is string && data.candidate.size() >= 1 && data.candidate.size() <= 4000 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidDeviceToken(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.token is string && data.token.size() >= 1 && data.token.size() <= 512 &&
+             data.platform in ['android'] &&
+             (!('deviceLabel' in data) || (data.deviceLabel is string && data.deviceLabel.size() <= 80)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
 
     // --- COLLECTIONS ---
 
-    // 1. Private User Account (PII isolated to owner only)
+    // 1. Private Google User Account (PII isolated to owner only)
     match /users/{userId} {
       allow get, list: if isSignedIn() && request.auth.uid == userId;
       allow create: if isSignedIn() &&
                        isValidId(userId) &&
                        request.auth.uid == userId &&
                        incoming().userId == request.auth.uid &&
-                       incoming().keys().hasAll(['userId', 'phoneCountryCode', 'phoneNumber', 'phoneVerified', 'profileCount', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'phoneCountryCode', 'phoneNumber', 'phoneVerified', 'activeProfileId', 'profileCount', 'isDarkMode', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasAll(['userId', 'email', 'emailVerified', 'profileCount', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'email', 'emailVerified', 'displayName', 'photoUrl', 'activeProfileId', 'profileCount', 'isDarkMode', 'isOnline', 'lastSeenAtMillis', 'activeSessionIds', 'notificationSoundEnabled', 'notificationVibrationEnabled', 'createdAt', 'updatedAt']) &&
                        isValidUserAccount(incoming());
       allow update: if isSignedIn() &&
                        isValidId(userId) &&
@@ -235,7 +285,7 @@ service cloud.firestore {
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
                        isValidUserAccount(incoming()) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['phoneCountryCode', 'phoneNumber', 'phoneVerified', 'activeProfileId', 'profileCount', 'isDarkMode', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['email', 'emailVerified', 'displayName', 'photoUrl', 'activeProfileId', 'profileCount', 'isDarkMode', 'isOnline', 'lastSeenAtMillis', 'activeSessionIds', 'notificationSoundEnabled', 'notificationVibrationEnabled', 'updatedAt']);
       allow delete: if isSignedIn() && request.auth.uid == userId;
     }
 
@@ -247,7 +297,7 @@ service cloud.firestore {
                        isValidId(profileId) &&
                        incoming().ownerUid == request.auth.uid &&
                        incoming().keys().hasAll(['ownerUid', 'username', 'displayName', 'cardTheme', 'anonymousDiscovery', 'isDeactivated', 'isOnline', 'followersCount', 'followingCount', 'postsCount', 'streakDays', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['ownerUid', 'username', 'displayName', 'bio', 'avatarImage', 'avatarEmoji', 'cardTheme', 'moodStatus', 'moodEmoji', 'activityStatus', 'anonymousDiscovery', 'isDeactivated', 'isOnline', 'followersCount', 'followingCount', 'postsCount', 'streakDays', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerUid', 'username', 'displayName', 'bio', 'avatarImage', 'avatarEmoji', 'cardTheme', 'moodStatus', 'moodEmoji', 'activityStatus', 'anonymousDiscovery', 'isDeactivated', 'isOnline', 'lastSeenAtMillis', 'followersCount', 'followingCount', 'postsCount', 'streakDays', 'createdAt', 'updatedAt']) &&
                        isValidProfile(incoming());
       allow update: if isSignedIn() &&
                        isValidId(profileId) &&
@@ -255,7 +305,7 @@ service cloud.firestore {
                        incoming().ownerUid == existing().ownerUid &&
                        incoming().createdAt == existing().createdAt && (
                          (existing().ownerUid == request.auth.uid &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['username', 'displayName', 'bio', 'avatarImage', 'avatarEmoji', 'cardTheme', 'moodStatus', 'moodEmoji', 'activityStatus', 'anonymousDiscovery', 'isDeactivated', 'isOnline', 'followingCount', 'postsCount', 'streakDays', 'updatedAt'])) ||
+                          incoming().diff(existing()).affectedKeys().hasOnly(['username', 'displayName', 'bio', 'avatarImage', 'avatarEmoji', 'cardTheme', 'moodStatus', 'moodEmoji', 'activityStatus', 'anonymousDiscovery', 'isDeactivated', 'isOnline', 'lastSeenAtMillis', 'followingCount', 'postsCount', 'streakDays', 'updatedAt'])) ||
                          incoming().diff(existing()).affectedKeys().hasOnly(['followersCount', 'updatedAt'])
                        );
       allow delete: if isSignedIn() && isValidId(profileId) && existing().ownerUid == request.auth.uid;
@@ -270,7 +320,7 @@ service cloud.firestore {
                        incoming().ownerUid == request.auth.uid &&
                        incoming().profileId == profileId &&
                        incoming().keys().hasAll(['ownerUid', 'profileId', 'username', 'passwordHash', 'passwordSalt', 'isLoggedOut', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['ownerUid', 'profileId', 'username', 'passwordHash', 'passwordSalt', 'recoveryPhoneE164', 'isLoggedOut', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerUid', 'profileId', 'username', 'passwordHash', 'passwordSalt', 'recoveryEmail', 'isLoggedOut', 'createdAt', 'updatedAt']) &&
                        isValidProfileCredential(incoming());
       allow update: if isSignedIn() &&
                        isValidId(profileId) &&
@@ -279,7 +329,7 @@ service cloud.firestore {
                        incoming().profileId == existing().profileId &&
                        incoming().createdAt == existing().createdAt &&
                        isValidProfileCredential(incoming()) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['passwordHash', 'passwordSalt', 'recoveryPhoneE164', 'isLoggedOut', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['passwordHash', 'passwordSalt', 'recoveryEmail', 'isLoggedOut', 'updatedAt']);
       allow delete: if isSignedIn() && isValidId(profileId) && existing().ownerUid == request.auth.uid;
     }
 
@@ -419,7 +469,7 @@ service cloud.firestore {
                          incoming().senderUid == request.auth.uid &&
                          request.auth.uid in incoming().participantUids &&
                          incoming().keys().hasAll(['conversationId', 'participantUids', 'senderUid', 'senderProfileId', 'senderName', 'text', 'mediaType', 'expiresAtMillis', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['conversationId', 'participantUids', 'senderUid', 'senderProfileId', 'senderName', 'text', 'mediaType', 'mediaData', 'voiceDurationSec', 'replyToMessageId', 'replyToPreview', 'forwardedFrom', 'reactions', 'readByProfileIds', 'expiresAtMillis', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['conversationId', 'participantUids', 'senderUid', 'senderProfileId', 'senderName', 'text', 'mediaType', 'mediaData', 'voiceDurationSec', 'replyToMessageId', 'replyToPreview', 'forwardedFrom', 'reactions', 'deliveredToProfileIds', 'readByProfileIds', 'expiresAtMillis', 'createdAt', 'updatedAt']) &&
                          isValidMessage(incoming());
         allow update: if isSignedIn() &&
                          isValidId(messageId) &&
@@ -428,7 +478,7 @@ service cloud.firestore {
                          incoming().conversationId == existing().conversationId &&
                          incoming().createdAt == existing().createdAt &&
                          isValidMessage(incoming()) &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['reactions', 'readByProfileIds', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['reactions', 'deliveredToProfileIds', 'readByProfileIds', 'updatedAt']);
         allow delete: if isSignedIn() && isValidId(messageId) && existing().senderUid == request.auth.uid;
       }
     }
@@ -463,7 +513,7 @@ service cloud.firestore {
                        isValidId(notificationId) &&
                        incoming().actorUid == request.auth.uid &&
                        incoming().keys().hasAll(['actorUid', 'actorProfileId', 'actorUsername', 'targetOwnerUid', 'targetProfileId', 'type', 'message', 'isRead', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['actorUid', 'actorProfileId', 'actorUsername', 'targetOwnerUid', 'targetProfileId', 'type', 'message', 'isRead', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['actorUid', 'actorProfileId', 'actorUsername', 'targetOwnerUid', 'targetProfileId', 'type', 'message', 'conversationId', 'callId', 'isRead', 'createdAt', 'updatedAt']) &&
                        isValidNotification(incoming());
       allow update: if isSignedIn() &&
                        isValidId(notificationId) &&
@@ -473,6 +523,82 @@ service cloud.firestore {
                        isValidNotification(incoming()) &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['isRead', 'updatedAt']);
       allow delete: if isSignedIn() && isValidId(notificationId) && existing().targetOwnerUid == request.auth.uid;
+    }
+
+    // 9. Real-Time WebRTC Voice & Video Call Signaling Sessions + Call History
+    match /calls/{callId} {
+      allow get: if isSignedIn() && isValidId(callId) && (resource == null || request.auth.uid in existing().participantUids || existing().calleeUid == request.auth.uid || existing().callerUid == request.auth.uid);
+      allow list: if isSignedIn() && (request.auth.uid in resource.data.participantUids || resource.data.calleeUid == request.auth.uid || resource.data.callerUid == request.auth.uid);
+      allow create: if isSignedIn() &&
+                       isValidId(callId) &&
+                       incoming().callerUid == request.auth.uid &&
+                       request.auth.uid in incoming().participantUids &&
+                       incoming().calleeUid in incoming().participantUids &&
+                       incoming().status == 'ringing' &&
+                       incoming().keys().hasAll(['callerUid', 'calleeUid', 'participantUids', 'callerProfileId', 'calleeProfileId', 'callerName', 'calleeName', 'callType', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['callerUid', 'calleeUid', 'participantUids', 'callerProfileId', 'calleeProfileId', 'callerName', 'callerAvatar', 'calleeName', 'calleeAvatar', 'conversationId', 'callType', 'status', 'offerSdp', 'answerSdp', 'startedAtMillis', 'endedAtMillis', 'durationSeconds', 'createdAt', 'updatedAt']) &&
+                       isValidCallSession(incoming());
+      allow update: if isSignedIn() &&
+                       isValidId(callId) &&
+                       request.auth.uid in existing().participantUids &&
+                       incoming().callerUid == existing().callerUid &&
+                       incoming().calleeUid == existing().calleeUid &&
+                       incoming().participantUids == existing().participantUids &&
+                       incoming().callerProfileId == existing().callerProfileId &&
+                       incoming().calleeProfileId == existing().calleeProfileId &&
+                       incoming().callType == existing().callType &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidCallSession(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'offerSdp', 'answerSdp', 'startedAtMillis', 'endedAtMillis', 'durationSeconds', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(callId) && existing().callerUid == request.auth.uid;
+
+      match /offerCandidates/{candidateId} {
+        allow get: if isSignedIn() && isValidId(candidateId) && (resource == null || request.auth.uid in existing().participantUids);
+        allow list: if isSignedIn() && request.auth.uid in resource.data.participantUids;
+        allow create: if isSignedIn() &&
+                         isValidId(candidateId) &&
+                         incoming().senderUid == request.auth.uid &&
+                         request.auth.uid in incoming().participantUids &&
+                         incoming().keys().hasAll(['participantUids', 'senderUid', 'sdpMid', 'sdpMLineIndex', 'candidate', 'createdAt']) &&
+                         incoming().keys().hasOnly(['participantUids', 'senderUid', 'sdpMid', 'sdpMLineIndex', 'candidate', 'createdAt']) &&
+                         isValidIceCandidate(incoming());
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(candidateId) && request.auth.uid in existing().participantUids;
+      }
+
+      match /answerCandidates/{candidateId} {
+        allow get: if isSignedIn() && isValidId(candidateId) && (resource == null || request.auth.uid in existing().participantUids);
+        allow list: if isSignedIn() && request.auth.uid in resource.data.participantUids;
+        allow create: if isSignedIn() &&
+                         isValidId(candidateId) &&
+                         incoming().senderUid == request.auth.uid &&
+                         request.auth.uid in incoming().participantUids &&
+                         incoming().keys().hasAll(['participantUids', 'senderUid', 'sdpMid', 'sdpMLineIndex', 'candidate', 'createdAt']) &&
+                         incoming().keys().hasOnly(['participantUids', 'senderUid', 'sdpMid', 'sdpMLineIndex', 'candidate', 'createdAt']) &&
+                         isValidIceCandidate(incoming());
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(candidateId) && request.auth.uid in existing().participantUids;
+      }
+    }
+
+    // 10. Push Notification Device Tokens (owner-isolated)
+    match /device_tokens/{tokenId} {
+      allow get: if isSignedIn() && isValidId(tokenId) && (resource == null || existing().userId == request.auth.uid);
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isSignedIn() &&
+                       isValidId(tokenId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'token', 'platform', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'token', 'platform', 'deviceLabel', 'createdAt', 'updatedAt']) &&
+                       isValidDeviceToken(incoming());
+      allow update: if isSignedIn() &&
+                       isValidId(tokenId) &&
+                       existing().userId == request.auth.uid &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidDeviceToken(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['token', 'deviceLabel', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(tokenId) && existing().userId == request.auth.uid;
     }
   }
 }

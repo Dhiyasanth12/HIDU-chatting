@@ -1,35 +1,20 @@
 package com.example.data.model
 
+import androidx.annotation.Keep
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.PropertyName
 import com.google.firebase.firestore.ServerTimestamp
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 sealed interface UiState<out T> {
     data object Loading : UiState<Nothing>
     data class Success<T>(val data: T) : UiState<T>
     data class Error(val message: String) : UiState<Nothing>
 }
-
-data class CountryCodeOption(
-    val name: String,
-    val dialCode: String,
-    val flag: String
-)
-
-val SupportedCountryCodes = listOf(
-    CountryCodeOption("India", "+91", "🇮🇳"),
-    CountryCodeOption("United States", "+1", "🇺🇸"),
-    CountryCodeOption("United Kingdom", "+44", "🇬🇧"),
-    CountryCodeOption("United Arab Emirates", "+971", "🇦🇪"),
-    CountryCodeOption("Singapore", "+65", "🇸🇬"),
-    CountryCodeOption("Canada", "+1", "🇨🇦"),
-    CountryCodeOption("Australia", "+61", "🇦🇺"),
-    CountryCodeOption("Germany", "+49", "🇩🇪"),
-    CountryCodeOption("Japan", "+81", "🇯🇵"),
-    CountryCodeOption("Brazil", "+55", "🇧🇷")
-)
 
 val VibeMoodOptions = listOf(
     "Vibing" to "🎧",
@@ -41,20 +26,72 @@ val VibeMoodOptions = listOf(
     "Lowkey" to "🫧"
 )
 
+object PresenceHelper {
+    const val ONLINE_STALENESS_MS = 90_000L
+
+    fun isEffectivelyOnline(
+        isOnline: Boolean,
+        lastSeenAtMillis: Long,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Boolean {
+        if (!isOnline) return false
+        if (lastSeenAtMillis <= 0L) return false
+        return (nowMillis - lastSeenAtMillis) in 0L..ONLINE_STALENESS_MS
+    }
+
+    fun formatPresenceStatus(
+        isOnline: Boolean,
+        lastSeenAtMillis: Long,
+        nowMillis: Long = System.currentTimeMillis()
+    ): String {
+        if (isEffectivelyOnline(isOnline, lastSeenAtMillis, nowMillis)) {
+            return "Online"
+        }
+        if (lastSeenAtMillis <= 0L) return "Offline"
+        val diffMs = (nowMillis - lastSeenAtMillis).coerceAtLeast(0L)
+        val minutes = diffMs / 60_000L
+        val hours = diffMs / 3_600_000L
+        val days = diffMs / 86_400_000L
+        return when {
+            minutes < 1L -> "Last seen just now"
+            minutes < 60L -> "Last seen ${minutes}m ago"
+            hours < 24L -> "Last seen ${hours}h ago"
+            days < 7L -> "Last seen ${days}d ago"
+            else -> {
+                val fmt = SimpleDateFormat("MMM d", Locale.getDefault())
+                "Last seen ${fmt.format(Date(lastSeenAtMillis))}"
+            }
+        }
+    }
+
+    fun formatMessageTime(timestamp: Timestamp?): String {
+        val date = timestamp?.toDate() ?: return ""
+        return SimpleDateFormat("HH:mm", Locale.getDefault()).format(date)
+    }
+}
+
+@Keep
 @IgnoreExtraProperties
 data class UserAccount(
     @DocumentId val id: String = "",
     val userId: String = "",
-    val phoneCountryCode: String = "+91",
-    val phoneNumber: String = "",
-    val phoneVerified: Boolean = false,
+    val email: String = "",
+    val emailVerified: Boolean = false,
+    val displayName: String = "",
+    val photoUrl: String = "",
     val activeProfileId: String = "",
     val profileCount: Long = 0L,
     @get:PropertyName("isDarkMode") @field:PropertyName("isDarkMode") val isDarkMode: Boolean = true,
+    @get:PropertyName("isOnline") @field:PropertyName("isOnline") val isOnline: Boolean = false,
+    val lastSeenAtMillis: Long = 0L,
+    val activeSessionIds: List<String> = emptyList(),
+    val notificationSoundEnabled: Boolean = true,
+    val notificationVibrationEnabled: Boolean = true,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
+@Keep
 @IgnoreExtraProperties
 data class VibeProfile(
     @DocumentId val id: String = "",
@@ -70,15 +107,24 @@ data class VibeProfile(
     val activityStatus: String = "Online on HIDU",
     val anonymousDiscovery: Boolean = false,
     @get:PropertyName("isDeactivated") @field:PropertyName("isDeactivated") val isDeactivated: Boolean = false,
-    @get:PropertyName("isOnline") @field:PropertyName("isOnline") val isOnline: Boolean = true,
+    @get:PropertyName("isOnline") @field:PropertyName("isOnline") val isOnline: Boolean = false,
+    val lastSeenAtMillis: Long = 0L,
     val followersCount: Long = 0L,
     val followingCount: Long = 0L,
     val postsCount: Long = 0L,
     val streakDays: Long = 1L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    fun isCurrentlyOnline(nowMillis: Long = System.currentTimeMillis()): Boolean =
+        !isDeactivated && PresenceHelper.isEffectivelyOnline(isOnline, lastSeenAtMillis, nowMillis)
 
+    fun formattedPresence(nowMillis: Long = System.currentTimeMillis()): String =
+        if (isDeactivated) "Offline"
+        else PresenceHelper.formatPresenceStatus(isOnline, lastSeenAtMillis, nowMillis)
+}
+
+@Keep
 @IgnoreExtraProperties
 data class Post(
     @DocumentId val id: String = "",
@@ -102,6 +148,7 @@ data class Post(
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
+@Keep
 @IgnoreExtraProperties
 data class PostLike(
     @DocumentId val id: String = "",
@@ -111,6 +158,7 @@ data class PostLike(
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 
+@Keep
 @IgnoreExtraProperties
 data class PostComment(
     @DocumentId val id: String = "",
@@ -123,6 +171,7 @@ data class PostComment(
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 
+@Keep
 @IgnoreExtraProperties
 data class ProfileCredential(
     @DocumentId val id: String = "",
@@ -131,12 +180,13 @@ data class ProfileCredential(
     val username: String = "",
     val passwordHash: String = "",
     val passwordSalt: String = "",
-    val recoveryPhoneE164: String = "",
+    val recoveryEmail: String = "",
     @get:PropertyName("isLoggedOut") @field:PropertyName("isLoggedOut") val isLoggedOut: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
+@Keep
 @IgnoreExtraProperties
 data class UsernameReservation(
     @DocumentId val id: String = "",
@@ -146,6 +196,7 @@ data class UsernameReservation(
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 
+@Keep
 @IgnoreExtraProperties
 data class Story(
     @DocumentId val id: String = "",
@@ -166,6 +217,7 @@ data class Story(
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
+@Keep
 @IgnoreExtraProperties
 data class FollowRelation(
     @DocumentId val id: String = "",
@@ -180,6 +232,7 @@ data class FollowRelation(
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
+@Keep
 @IgnoreExtraProperties
 data class Conversation(
     @DocumentId val id: String = "",
@@ -199,6 +252,7 @@ data class Conversation(
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
+@Keep
 @IgnoreExtraProperties
 data class ChatMessage(
     @DocumentId val id: String = "",
@@ -215,12 +269,14 @@ data class ChatMessage(
     val replyToPreview: String = "",
     val forwardedFrom: String = "",
     val reactions: Map<String, String> = emptyMap(),
+    val deliveredToProfileIds: List<String> = emptyList(),
     val readByProfileIds: List<String> = emptyList(),
     val expiresAtMillis: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
+@Keep
 @IgnoreExtraProperties
 data class AudioRoom(
     @DocumentId val id: String = "",
@@ -238,6 +294,7 @@ data class AudioRoom(
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
+@Keep
 @IgnoreExtraProperties
 data class ProfileNotification(
     @DocumentId val id: String = "",
@@ -248,7 +305,58 @@ data class ProfileNotification(
     val targetProfileId: String = "",
     val type: String = "like",
     val message: String = "",
+    val conversationId: String = "",
+    val callId: String = "",
     @get:PropertyName("isRead") @field:PropertyName("isRead") val isRead: Boolean = false,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CallSession(
+    @DocumentId val id: String = "",
+    val callerUid: String = "",
+    val calleeUid: String = "",
+    val participantUids: List<String> = emptyList(),
+    val callerProfileId: String = "",
+    val calleeProfileId: String = "",
+    val callerName: String = "",
+    val callerAvatar: String = "",
+    val calleeName: String = "",
+    val calleeAvatar: String = "",
+    val conversationId: String = "",
+    val callType: String = "voice", // "voice" | "video"
+    val status: String = "ringing", // "ringing" | "accepted" | "rejected" | "busy" | "ended" | "missed"
+    val offerSdp: String = "",
+    val answerSdp: String = "",
+    val startedAtMillis: Long = 0L,
+    val endedAtMillis: Long = 0L,
+    val durationSeconds: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class IceCandidateRecord(
+    @DocumentId val id: String = "",
+    val participantUids: List<String> = emptyList(),
+    val senderUid: String = "",
+    val sdpMid: String = "",
+    val sdpMLineIndex: Int = 0,
+    val candidate: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class DeviceToken(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val token: String = "",
+    val platform: String = "android",
+    val deviceLabel: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )

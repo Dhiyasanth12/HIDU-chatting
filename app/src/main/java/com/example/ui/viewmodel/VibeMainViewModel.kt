@@ -17,6 +17,7 @@ import com.example.data.model.VibeProfile
 import com.example.data.repository.ActiveProfileStore
 import com.example.data.repository.VibeAiRepository
 import com.example.data.repository.VibeRepository
+import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -53,6 +54,12 @@ class VibeMainViewModel(
     val aiCaptionState: StateFlow<UiState<String>> = _aiCaptionState.asStateFlow()
 
     val isDarkTheme: StateFlow<Boolean> = profileStore.observeDarkTheme()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), true)
+
+    val notificationSoundEnabled: StateFlow<Boolean> = profileStore.observeNotificationSoundEnabled()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), true)
+
+    val notificationVibrationEnabled: StateFlow<Boolean> = profileStore.observeNotificationVibrationEnabled()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), true)
 
     private fun <T> Flow<T>.toUiStateFlow(initial: UiState<T> = UiState.Loading): StateFlow<UiState<T>> =
@@ -148,6 +155,40 @@ class VibeMainViewModel(
         }
         .toUiStateFlow()
 
+    fun syncGoogleUserAccount(firebaseUser: FirebaseUser) {
+        viewModelScope.launch {
+            val sessionId = profileStore.getOrCreateDeviceSessionId()
+            repository.syncGoogleUserAccount(firebaseUser, sessionId)
+                .onFailure { e ->
+                    _events.tryEmit(e.message ?: "Failed to sync Google account")
+                }
+        }
+    }
+
+    fun updatePresence(isOnline: Boolean) {
+        viewModelScope.launch {
+            val sessionId = profileStore.getOrCreateDeviceSessionId()
+            val profileIds = ((myProfiles.value as? UiState.Success)?.data.orEmpty())
+                .filter { !it.isDeactivated }
+                .map { it.id }
+            repository.updatePresence(isOnline, sessionId, profileIds)
+        }
+    }
+
+    suspend fun markOfflineSuspend() {
+        val sessionId = profileStore.getOrCreateDeviceSessionId()
+        val profileIds = ((myProfiles.value as? UiState.Success)?.data.orEmpty())
+            .filter { !it.isDeactivated }
+            .map { it.id }
+        repository.updatePresence(false, sessionId, profileIds)
+    }
+
+    fun registerFcmToken(token: String, deviceLabel: String) {
+        viewModelScope.launch {
+            repository.registerDeviceToken(token, deviceLabel)
+        }
+    }
+
     fun observePostLikes(postId: String): Flow<List<PostLike>> =
         repository.observePostLikes(currentUserId, postId).catch {
             if (it is CancellationException) throw it
@@ -167,16 +208,17 @@ class VibeMainViewModel(
         }
     }
 
-    fun savePhoneAccountAndContinue(countryCode: String, phone: String, phoneVerified: Boolean) {
+    fun toggleNotificationSound(enabled: Boolean) {
         viewModelScope.launch {
-            _isBusy.value = true
-            val res = repository.linkVerifiedPhoneToIdentity(countryCode, phone, phoneVerified)
-            _isBusy.value = false
-            res.onSuccess {
-                if (phoneVerified) {
-                    _events.tryEmit("Verified mobile $countryCode $phone linked to your HIDU identity")
-                }
-            }.onFailure { _events.tryEmit(it.message ?: "Failed to save mobile number") }
+            profileStore.saveNotificationSoundEnabled(enabled)
+            repository.updateNotificationPreferences(enabled, notificationVibrationEnabled.value)
+        }
+    }
+
+    fun toggleNotificationVibration(enabled: Boolean) {
+        viewModelScope.launch {
+            profileStore.saveNotificationVibrationEnabled(enabled)
+            repository.updateNotificationPreferences(notificationSoundEnabled.value, enabled)
         }
     }
 
@@ -258,16 +300,16 @@ class VibeMainViewModel(
         }
     }
 
-    fun recoverPasswordWithMobile(
+    fun recoverPasswordWithGoogleEmail(
         username: String,
         newPassword: String,
-        mobileDigits: String,
+        confirmedEmail: String,
         onSuccess: () -> Unit = {},
         onError: (String) -> Unit = {}
     ) {
         viewModelScope.launch {
             _isBusy.value = true
-            val res = repository.recoverProfilePassword(username, newPassword, mobileDigits)
+            val res = repository.recoverProfilePasswordWithGoogleEmail(username, newPassword, confirmedEmail)
             _isBusy.value = false
             res.onSuccess { profile ->
                 profileStore.markProfileLoggedOut(currentUserId, profile.id, false)

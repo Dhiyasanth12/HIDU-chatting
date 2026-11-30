@@ -3,15 +3,16 @@ package com.example.ui.screens
 import android.Manifest
 import android.app.Application
 import android.content.pm.PackageManager
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,22 +44,20 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Call
-import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ColorLens
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.GroupAdd
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Videocam
-import androidx.compose.material.icons.filled.VideocamOff
-import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -97,8 +96,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -106,8 +103,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.R
+import com.example.call.CallViewModel
 import com.example.data.model.ChatMessage
-import com.example.data.model.Conversation
+import com.example.data.model.PresenceHelper
 import com.example.data.model.UiState
 import com.example.data.model.VibeProfile
 import com.example.data.repository.VibeAiRepository
@@ -117,8 +115,8 @@ import com.example.ui.components.ProfileAvatar
 import com.example.ui.components.VibeEmptyState
 import com.example.ui.theme.CyberCyan
 import com.example.ui.theme.ElectricPurple
+import com.example.ui.theme.EmeraldCloseFriend
 import com.example.ui.theme.HotMagenta
-import com.example.ui.theme.MidnightBlack
 import com.example.ui.theme.NeonViolet
 import com.example.ui.theme.SolarGold
 import com.example.ui.theme.VibeChatThemes
@@ -133,21 +131,54 @@ import kotlinx.coroutines.delay
 @Composable
 fun ChatsListScreen(
     viewModel: VibeMainViewModel,
+    callViewModel: CallViewModel,
     activeProfile: VibeProfile,
     onOpenConversation: (String) -> Unit
 ) {
+    val context = LocalContext.current
     val conversationsState by viewModel.conversations.collectAsStateWithLifecycle()
     val discoverState by viewModel.discoverProfiles.collectAsStateWithLifecycle()
     val myProfilesState by viewModel.myProfiles.collectAsStateWithLifecycle()
+    val callHistory by callViewModel.callHistory.collectAsStateWithLifecycle()
 
     var showNewChatSheet by remember { mutableStateOf(false) }
     var showNewGroupDialog by remember { mutableStateOf(false) }
     var showVibeAiSheet by remember { mutableStateOf(false) }
+    var showCallHistorySheet by remember { mutableStateOf(false) }
+    var pendingCallBack by remember { mutableStateOf<Pair<VibeProfile, Pair<String, Boolean>>?>(null) }
 
-    val allProfiles = ((discoverState as? UiState.Success)?.data.orEmpty() +
-        (myProfilesState as? UiState.Success)?.data.orEmpty())
-        .distinctBy { it.id }
-        .filter { it.id != activeProfile.id && !it.isDeactivated }
+    val callBackPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val pending = pendingCallBack ?: return@rememberLauncherForActivityResult
+        pendingCallBack = null
+        val isVideo = pending.second.second
+        val micOk = results[Manifest.permission.RECORD_AUDIO] == true
+        val camOk = !isVideo || results[Manifest.permission.CAMERA] == true
+        if (micOk && camOk) {
+            callViewModel.startOutgoingCall(
+                callerProfile = activeProfile,
+                calleeProfile = pending.first,
+                conversationId = pending.second.first,
+                isVideo = isVideo
+            )
+        } else {
+            Toast.makeText(
+                context,
+                if (isVideo) "Microphone & camera permissions are required for video calls"
+                else "Microphone permission is required for voice calls",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    val allProfiles = remember(discoverState, myProfilesState, activeProfile.id) {
+        ((discoverState as? UiState.Success)?.data.orEmpty() +
+            (myProfilesState as? UiState.Success)?.data.orEmpty())
+            .distinctBy { it.id }
+            .filter { it.id != activeProfile.id && !it.isDeactivated }
+    }
+    val profilesById = remember(allProfiles) { allProfiles.associateBy { it.id } }
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -161,7 +192,7 @@ fun ChatsListScreen(
                 Text("HIDU Chats", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
                 Text("@${activeProfile.username} inbox", style = MaterialTheme.typography.labelSmall, color = NeonViolet)
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
                 Surface(
                     color = ElectricPurple.copy(alpha = 0.2f),
                     shape = RoundedCornerShape(50),
@@ -177,6 +208,12 @@ fun ChatsListScreen(
                         Spacer(Modifier.width(4.dp))
                         Text("HiduAI", style = MaterialTheme.typography.labelLarge, color = CyberCyan)
                     }
+                }
+                IconButton(
+                    onClick = { showCallHistorySheet = true },
+                    modifier = Modifier.testTag("open_call_history_button")
+                ) {
+                    Icon(Icons.Default.History, contentDescription = "Call history", tint = CyberCyan)
                 }
                 IconButton(onClick = { showNewGroupDialog = true }) {
                     Icon(Icons.Default.GroupAdd, contentDescription = "New group chat")
@@ -204,7 +241,7 @@ fun ChatsListScreen(
                     VibeEmptyState(
                         icon = Icons.AutoMirrored.Filled.Chat,
                         title = "No Conversations Yet",
-                        subtitle = "Start a real-time 1:1 or group chat with disappearing timers, voice notes, and HiduAI smart replies.",
+                        subtitle = "Start a real-time 1:1 or group chat with voice/video calls, disappearing timers, voice notes, and HiduAI.",
                         actionLabel = "Start Chat",
                         onAction = { showNewChatSheet = true }
                     )
@@ -214,14 +251,21 @@ fun ChatsListScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         items(state.data, key = { it.id }) { conv ->
+                            val peerProfileId = if (!conv.isGroup) {
+                                conv.participantProfileIds.firstOrNull { it != activeProfile.id }
+                            } else null
+                            val peerProfile = peerProfileId?.let { profilesById[it] }
                             val otherName = if (conv.isGroup) {
                                 conv.groupName.ifBlank { "HIDU Group" }
                             } else {
-                                conv.participantNames.entries
-                                    .firstOrNull { it.key != activeProfile.id }?.value
+                                peerProfile?.displayName
+                                    ?: conv.participantNames.entries.firstOrNull { it.key != activeProfile.id }?.value
                                     ?: activeProfile.displayName
                             }
+                            val peerOnline = peerProfile?.isCurrentlyOnline() == true
                             val othersTyping = conv.typingProfileIds.any { it != activeProfile.id }
+                            val lastTime = PresenceHelper.formatMessageTime(conv.updatedAt)
+
                             Surface(
                                 color = MaterialTheme.colorScheme.surface,
                                 shape = RoundedCornerShape(20.dp),
@@ -235,40 +279,69 @@ fun ChatsListScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     ProfileAvatar(
-                                        avatarImage = "",
-                                        avatarEmoji = if (conv.isGroup) "👥" else "💬",
-                                        cardTheme = if (conv.chatTheme == "neon_cyan") "cyber_cyan" else "electric_purple",
+                                        avatarImage = peerProfile?.avatarImage.orEmpty(),
+                                        avatarEmoji = if (conv.isGroup) "👥" else peerProfile?.avatarEmoji ?: "💬",
+                                        cardTheme = peerProfile?.cardTheme ?: if (conv.chatTheme == "neon_cyan") "cyber_cyan" else "electric_purple",
                                         size = 50.dp,
-                                        isOnline = true
+                                        isOnline = peerOnline
                                     )
                                     Spacer(Modifier.width(12.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Text(otherName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                            Text(
+                                                text = otherName,
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false)
+                                            )
                                             if (conv.disappearingSeconds > 0) {
                                                 Spacer(Modifier.width(6.dp))
                                                 Icon(Icons.Default.Timer, contentDescription = "Disappearing", tint = CyberCyan, modifier = Modifier.size(14.dp))
                                             }
                                         }
                                         Text(
-                                            text = if (othersTyping) "typing..." else conv.lastMessage.ifBlank { "Tap to chat" },
+                                            text = when {
+                                                othersTyping -> "typing..."
+                                                conv.lastMessage.isNotBlank() -> conv.lastMessage
+                                                peerProfile != null -> peerProfile.formattedPresence()
+                                                else -> "Tap to chat"
+                                            },
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = if (othersTyping) CyberCyan else MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
+                                        if (peerProfile != null) {
+                                            Text(
+                                                text = peerProfile.formattedPresence(),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (peerOnline) EmeraldCloseFriend else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+                                            )
+                                        }
                                     }
-                                    Surface(
-                                        color = SolarGold.copy(alpha = 0.16f),
-                                        shape = RoundedCornerShape(50)
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                            verticalAlignment = Alignment.CenterVertically
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        if (lastTime.isNotBlank()) {
+                                            Text(
+                                                text = lastTime,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            Spacer(Modifier.height(4.dp))
+                                        }
+                                        Surface(
+                                            color = SolarGold.copy(alpha = 0.16f),
+                                            shape = RoundedCornerShape(50)
                                         ) {
-                                            Icon(Icons.Default.LocalFireDepartment, contentDescription = "Streak", tint = SolarGold, modifier = Modifier.size(14.dp))
-                                            Spacer(Modifier.width(3.dp))
-                                            Text("${conv.streakCount}", style = MaterialTheme.typography.labelSmall, color = SolarGold)
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Icon(Icons.Default.LocalFireDepartment, contentDescription = "Streak", tint = SolarGold, modifier = Modifier.size(14.dp))
+                                                Spacer(Modifier.width(3.dp))
+                                                Text("${conv.streakCount}", style = MaterialTheme.typography.labelSmall, color = SolarGold)
+                                            }
                                         }
                                     }
                                 }
@@ -306,12 +379,48 @@ fun ChatsListScreen(
     if (showVibeAiSheet) {
         StandaloneVibeAiDialog(onDismiss = { showVibeAiSheet = false })
     }
+
+    if (showCallHistorySheet) {
+        CallHistoryBottomSheet(
+            currentUserId = viewModel.currentUserId,
+            callHistory = callHistory,
+            onCallBack = { session, isVideo ->
+                showCallHistorySheet = false
+                val targetProfileId = if (session.callerUid == viewModel.currentUserId) session.calleeProfileId else session.callerProfileId
+                val targetUid = if (session.callerUid == viewModel.currentUserId) session.calleeUid else session.callerUid
+                val targetName = if (session.callerUid == viewModel.currentUserId) session.calleeName else session.callerName
+                val targetAvatar = if (session.callerUid == viewModel.currentUserId) session.calleeAvatar else session.callerAvatar
+                val resolvedPeer = profilesById[targetProfileId] ?: VibeProfile(
+                    id = targetProfileId,
+                    ownerUid = targetUid,
+                    displayName = targetName,
+                    avatarImage = targetAvatar
+                )
+                val needed = buildList {
+                    if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                        add(Manifest.permission.RECORD_AUDIO)
+                    }
+                    if (isVideo && ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                        add(Manifest.permission.CAMERA)
+                    }
+                }
+                if (needed.isEmpty()) {
+                    callViewModel.startOutgoingCall(activeProfile, resolvedPeer, session.conversationId, isVideo)
+                } else {
+                    pendingCallBack = resolvedPeer to (session.conversationId to isVideo)
+                    callBackPermissionLauncher.launch(needed.toTypedArray())
+                }
+            },
+            onDismiss = { showCallHistorySheet = false }
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun ChatRoomScreen(
     mainViewModel: VibeMainViewModel,
+    callViewModel: CallViewModel,
     activeProfile: VibeProfile,
     conversationId: String,
     onBack: () -> Unit
@@ -330,12 +439,29 @@ fun ChatRoomScreen(
     )
 
     val conversationsState by mainViewModel.conversations.collectAsStateWithLifecycle()
+    val discoverState by mainViewModel.discoverProfiles.collectAsStateWithLifecycle()
+    val myProfilesState by mainViewModel.myProfiles.collectAsStateWithLifecycle()
     val conversation = ((conversationsState as? UiState.Success)?.data.orEmpty())
         .firstOrNull { it.id == conversationId }
     val messagesState by chatViewModel.messages.collectAsStateWithLifecycle()
     val smartRepliesState by chatViewModel.smartRepliesState.collectAsStateWithLifecycle()
     val rewriteState by chatViewModel.rewriteState.collectAsStateWithLifecycle()
     val aiAssistantState by chatViewModel.aiAssistantState.collectAsStateWithLifecycle()
+
+    val knownProfiles = remember(discoverState, myProfilesState) {
+        ((discoverState as? UiState.Success)?.data.orEmpty() +
+            (myProfilesState as? UiState.Success)?.data.orEmpty())
+            .associateBy { it.id }
+    }
+    val recipientProfiles = remember(conversation, knownProfiles, activeProfile.id) {
+        conversation?.participantProfileIds
+            ?.filter { it != activeProfile.id }
+            ?.mapNotNull { knownProfiles[it] }
+            .orEmpty()
+    }
+    val peerProfile = remember(conversation, recipientProfiles) {
+        if (conversation != null && !conversation.isGroup) recipientProfiles.firstOrNull() else null
+    }
 
     var inputText by remember { mutableStateOf("") }
     var replyingTo by remember { mutableStateOf<ChatMessage?>(null) }
@@ -344,7 +470,7 @@ fun ChatRoomScreen(
     var showThemeDialog by remember { mutableStateOf(false) }
     var showTimerMenu by remember { mutableStateOf(false) }
     var showAiAssistantSheet by remember { mutableStateOf(false) }
-    var activeCallMode by remember { mutableStateOf<String?>(null) } // "voice" or "video"
+    var pendingCallIsVideo by remember { mutableStateOf<Boolean?>(null) }
 
     // Voice recorder & player
     val voiceHelper = remember(context) { VoiceRecorderPlayer(context) }
@@ -366,6 +492,56 @@ fun ChatRoomScreen(
         }
     }
 
+    val callPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val isVideo = pendingCallIsVideo ?: return@rememberLauncherForActivityResult
+        pendingCallIsVideo = null
+        val peer = peerProfile ?: return@rememberLauncherForActivityResult
+        val conv = conversation ?: return@rememberLauncherForActivityResult
+        val micOk = results[Manifest.permission.RECORD_AUDIO] == true
+        val camOk = !isVideo || results[Manifest.permission.CAMERA] == true
+        if (micOk && camOk) {
+            callViewModel.startOutgoingCall(activeProfile, peer, conv.id, isVideo)
+        } else {
+            Toast.makeText(
+                context,
+                if (isVideo) "Camera & microphone permissions are required for video calls"
+                else "Microphone permission is required for voice calls",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    val launchRealWebRtcCall: (Boolean) -> Unit = { isVideo ->
+        val conv = conversation
+        val peer = peerProfile
+        when {
+            conv == null || conv.isGroup -> {
+                Toast.makeText(context, "Voice & video calls are supported in 1:1 chats", Toast.LENGTH_SHORT).show()
+            }
+            peer == null || peer.ownerUid == mainViewModel.currentUserId -> {
+                Toast.makeText(context, "Sign in with another Google account on a second device to place a live call", Toast.LENGTH_SHORT).show()
+            }
+            else -> {
+                val needed = buildList {
+                    if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                        add(Manifest.permission.RECORD_AUDIO)
+                    }
+                    if (isVideo && ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                        add(Manifest.permission.CAMERA)
+                    }
+                }
+                if (needed.isEmpty()) {
+                    callViewModel.startOutgoingCall(activeProfile, peer, conv.id, isVideo)
+                } else {
+                    pendingCallIsVideo = isVideo
+                    callPermissionLauncher.launch(needed.toTypedArray())
+                }
+            }
+        }
+    }
+
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
@@ -377,7 +553,8 @@ fun ChatRoomScreen(
                     senderProfile = activeProfile,
                     text = inputText,
                     mediaType = "image",
-                    mediaData = encoded
+                    mediaData = encoded,
+                    recipientProfiles = recipientProfiles
                 )
                 inputText = ""
             }
@@ -392,10 +569,11 @@ fun ChatRoomScreen(
         }
     }
 
-    // Mark incoming messages read automatically
+    // Mark incoming messages delivered & read automatically
     val msgList = (messagesState as? UiState.Success)?.data.orEmpty()
     LaunchedEffect(msgList.size, activeProfile.id) {
         if (msgList.isNotEmpty()) {
+            chatViewModel.markDelivered(msgList, activeProfile.id)
             chatViewModel.markRead(msgList, activeProfile.id)
         }
     }
@@ -421,10 +599,24 @@ fun ChatRoomScreen(
     val title = when {
         conversation == null -> "Chat"
         conversation.isGroup -> conversation.groupName.ifBlank { "Group Chat" }
+        peerProfile != null -> peerProfile.displayName
         else -> conversation.participantNames.entries.firstOrNull { it.key != activeProfile.id }?.value
             ?: activeProfile.displayName
     }
     val othersTyping = conversation?.typingProfileIds?.any { it != activeProfile.id } == true
+    val peerIsOnline = peerProfile?.isCurrentlyOnline() == true
+    val presenceSubtitle = when {
+        othersTyping -> "typing..."
+        peerProfile != null -> buildString {
+            append(peerProfile.formattedPresence())
+            if ((conversation?.disappearingSeconds ?: 0L) > 0L) {
+                append(" • Timer ${conversation?.disappearingSeconds}s")
+            }
+        }
+        conversation?.isGroup == true -> "${conversation.participantProfileIds.size} members"
+        (conversation?.disappearingSeconds ?: 0L) > 0L -> "Disappearing ${conversation?.disappearingSeconds}s"
+        else -> "Saved Notes"
+    }
 
     Column(
         modifier = Modifier
@@ -434,7 +626,7 @@ fun ChatRoomScreen(
             .navigationBarsPadding()
             .imePadding()
     ) {
-        // Header
+        // Header with real online/last-seen status & real WebRTC call actions
         Surface(color = Color.Black.copy(alpha = 0.35f)) {
             Row(
                 modifier = Modifier
@@ -445,29 +637,54 @@ fun ChatRoomScreen(
                 IconButton(onClick = onBack) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
                 }
+                if (peerProfile != null) {
+                    ProfileAvatar(
+                        avatarImage = peerProfile.avatarImage,
+                        avatarEmoji = peerProfile.avatarEmoji,
+                        cardTheme = peerProfile.cardTheme,
+                        size = 38.dp,
+                        isOnline = peerIsOnline
+                    )
+                    Spacer(Modifier.width(10.dp))
+                }
                 Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(title, style = MaterialTheme.typography.titleLarge, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
                         if ((conversation?.streakCount ?: 0L) > 0L) {
                             Spacer(Modifier.width(6.dp))
                             Text("🔥${conversation?.streakCount}", style = MaterialTheme.typography.labelLarge, color = SolarGold)
                         }
                     }
                     Text(
-                        text = when {
-                            othersTyping -> "typing..."
-                            (conversation?.disappearingSeconds ?: 0L) > 0L -> "Online • Disappearing ${conversation?.disappearingSeconds}s"
-                            else -> "Online • Encrypted Vibe"
-                        },
+                        text = presenceSubtitle,
                         style = MaterialTheme.typography.labelSmall,
-                        color = CyberCyan
+                        color = when {
+                            othersTyping -> CyberCyan
+                            peerIsOnline -> EmeraldCloseFriend
+                            else -> Color.White.copy(alpha = 0.72f)
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
-                IconButton(onClick = { activeCallMode = "voice" }) {
-                    Icon(Icons.Default.Call, contentDescription = "Voice Call", tint = Color.White)
+                IconButton(
+                    onClick = { launchRealWebRtcCall(false) },
+                    modifier = Modifier.testTag("start_voice_call_button")
+                ) {
+                    Icon(Icons.Default.Call, contentDescription = "Start WebRTC Voice Call", tint = Color.White)
                 }
-                IconButton(onClick = { activeCallMode = "video" }) {
-                    Icon(Icons.Default.Videocam, contentDescription = "Video Call", tint = Color.White)
+                IconButton(
+                    onClick = { launchRealWebRtcCall(true) },
+                    modifier = Modifier.testTag("start_video_call_button")
+                ) {
+                    Icon(Icons.Default.Videocam, contentDescription = "Start WebRTC Video Call", tint = Color.White)
                 }
                 IconButton(onClick = { showThemeDialog = true }) {
                     Icon(Icons.Default.ColorLens, contentDescription = "Chat Theme", tint = NeonViolet)
@@ -503,6 +720,9 @@ fun ChatRoomScreen(
             items(msgList, key = { it.id }) { msg ->
                 val isMine = msg.senderProfileId == activeProfile.id
                 val readByOther = msg.readByProfileIds.any { it != activeProfile.id }
+                val deliveredToOther = readByOther || msg.deliveredToProfileIds.any { it != activeProfile.id }
+                val timestampLabel = PresenceHelper.formatMessageTime(msg.createdAt)
+
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = if (isMine) Alignment.End else Alignment.Start
@@ -601,7 +821,9 @@ fun ChatRoomScreen(
                             }
 
                             Row(
-                                modifier = Modifier.align(Alignment.End).padding(top = 4.dp),
+                                modifier = Modifier
+                                    .align(Alignment.End)
+                                    .padding(top = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 if (msg.reactions.isNotEmpty()) {
@@ -611,11 +833,23 @@ fun ChatRoomScreen(
                                     )
                                     Spacer(Modifier.width(6.dp))
                                 }
+                                if (timestampLabel.isNotBlank()) {
+                                    Text(
+                                        text = timestampLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White.copy(alpha = 0.62f)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                }
                                 if (isMine) {
                                     Icon(
-                                        Icons.Default.DoneAll,
-                                        contentDescription = if (readByOther) "Read" else "Sent",
-                                        tint = if (readByOther) CyberCyan else Color.White.copy(alpha = 0.55f),
+                                        imageVector = if (deliveredToOther) Icons.Default.DoneAll else Icons.Default.Done,
+                                        contentDescription = when {
+                                            readByOther -> "Read"
+                                            deliveredToOther -> "Delivered"
+                                            else -> "Sent"
+                                        },
+                                        tint = if (readByOther) CyberCyan else Color.White.copy(alpha = 0.6f),
                                         modifier = Modifier.size(15.dp)
                                     )
                                 }
@@ -626,7 +860,7 @@ fun ChatRoomScreen(
             }
         }
 
-        // VibeAI Smart Replies & Tone Rewrite Strip
+        // HiduAI Smart Replies & Tone Rewrite Strip
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -691,7 +925,13 @@ fun ChatRoomScreen(
                         shape = RoundedCornerShape(50),
                         modifier = Modifier.clickable {
                             conversation?.let {
-                                chatViewModel.sendMessage(it, activeProfile, suggestion, replyTo = replyingTo)
+                                chatViewModel.sendMessage(
+                                    conversation = it,
+                                    senderProfile = activeProfile,
+                                    text = suggestion,
+                                    replyTo = replyingTo,
+                                    recipientProfiles = recipientProfiles
+                                )
                                 replyingTo = null
                             }
                         }
@@ -770,7 +1010,8 @@ fun ChatRoomScreen(
                                 text = "Voice note",
                                 mediaType = "voice",
                                 mediaData = recorded.first,
-                                voiceDurationSec = recorded.second
+                                voiceDurationSec = recorded.second,
+                                recipientProfiles = recipientProfiles
                             )
                         }
                     } else {
@@ -806,7 +1047,13 @@ fun ChatRoomScreen(
                 onClick = {
                     val conv = conversation ?: return@IconButton
                     if (inputText.isNotBlank()) {
-                        chatViewModel.sendMessage(conv, activeProfile, inputText, replyTo = replyingTo)
+                        chatViewModel.sendMessage(
+                            conversation = conv,
+                            senderProfile = activeProfile,
+                            text = inputText,
+                            replyTo = replyingTo,
+                            recipientProfiles = recipientProfiles
+                        )
                         inputText = ""
                         replyingTo = null
                     }
@@ -910,29 +1157,33 @@ fun ChatRoomScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
+                                    val targetRecipients = targetConv.participantProfileIds
+                                        .filter { it != activeProfile.id }
+                                        .mapNotNull { knownProfiles[it] }
                                     chatViewModel.sendMessage(
                                         conversation = targetConv,
                                         senderProfile = activeProfile,
                                         text = msg.text,
                                         mediaType = msg.mediaType,
                                         mediaData = msg.mediaData,
-                                        forwardedFrom = msg.senderName
+                                        forwardedFrom = msg.senderName,
+                                        recipientProfiles = targetRecipients
                                     )
                                     forwardingMessage = null
                                 }
                         ) {
-                            Text(label, modifier = Modifier.padding(12.dp))
+                            Text(label, modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodyLarge)
                         }
                     }
                 }
             },
             confirmButton = {
-                TextButton(onClick = { forwardingMessage = null }) { Text("Close") }
+                TextButton(onClick = { forwardingMessage = null }) { Text("Cancel") }
             }
         )
     }
 
-    // Custom Chat Theme Picker
+    // Chat Theme Picker Dialog
     if (showThemeDialog) {
         AlertDialog(
             onDismissRequest = { showThemeDialog = false },
@@ -945,7 +1196,7 @@ fun ChatRoomScreen(
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .border(1.dp, theme.bubbleOwnEnd, RoundedCornerShape(14.dp))
+                                .border(1.dp, theme.bubbleOwnStart, RoundedCornerShape(14.dp))
                                 .clickable {
                                     chatViewModel.updateChatTheme(theme.id)
                                     showThemeDialog = false
@@ -953,8 +1204,8 @@ fun ChatRoomScreen(
                         ) {
                             Row(
                                 modifier = Modifier.padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(theme.label, color = Color.White, style = MaterialTheme.typography.titleMedium)
                                 Box(
@@ -974,7 +1225,7 @@ fun ChatRoomScreen(
         )
     }
 
-    // VibeAI Conversation Assistant Sheet
+    // HiduAI Conversation Assistant Sheet
     if (showAiAssistantSheet) {
         var aiPrompt by remember { mutableStateOf("") }
         ModalBottomSheet(
@@ -1032,117 +1283,7 @@ fun ChatRoomScreen(
             }
         }
     }
-
-    // Voice & Video Call HUD
-    activeCallMode?.let { mode ->
-        VibeCallDialog(
-            peerName = title,
-            isVideo = mode == "video",
-            onEndCall = { seconds ->
-                val conv = conversation
-                if (conv != null) {
-                    chatViewModel.sendMessage(
-                        conversation = conv,
-                        senderProfile = activeProfile,
-                        text = if (mode == "video") "📹 Video call (${seconds}s)" else "📞 Voice call (${seconds}s)",
-                        mediaType = "call_event"
-                    )
-                }
-                activeCallMode = null
-            }
-        )
-    }
 }
-
-@Composable
-private fun VibeCallDialog(
-    peerName: String,
-    isVideo: Boolean,
-    onEndCall: (seconds: Int) -> Unit
-) {
-    var elapsed by remember { mutableIntStateOf(0) }
-    var muted by remember { mutableStateOf(false) }
-    var speaker by remember { mutableStateOf(isVideo) }
-    var camOn by remember { mutableStateOf(isVideo) }
-
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(1000)
-            elapsed++
-        }
-    }
-
-    Dialog(
-        onDismissRequest = { onEndCall(elapsed) },
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Brush.verticalGradient(listOf(Color(0xFF2B124C), MidnightBlack)))
-                .systemBarsPaddingCompat()
-                .padding(24.dp)
-        ) {
-            Column(
-                modifier = Modifier.fillMaxSize(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(top = 40.dp)) {
-                    Text(
-                        if (isVideo) "HIDU Video Call" else "HIDU Voice Call",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = CyberCyan
-                    )
-                    Spacer(Modifier.height(14.dp))
-                    ProfileAvatar("", if (camOn) "📹" else "🎧", "electric_purple", size = 104.dp, hasStoryRing = true)
-                    Spacer(Modifier.height(16.dp))
-                    Text(peerName, style = MaterialTheme.typography.headlineLarge, color = Color.White)
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        if (elapsed < 2) "Ringing..." else String.format("%02d:%02d", elapsed / 60, elapsed % 60),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = Color.White.copy(alpha = 0.8f)
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 32.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly
-                ) {
-                    IconButton(
-                        onClick = { muted = !muted },
-                        modifier = Modifier.size(58.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.14f))
-                    ) {
-                        Icon(if (muted) Icons.Default.MicOff else Icons.Default.Mic, contentDescription = "Mute", tint = Color.White)
-                    }
-                    if (isVideo) {
-                        IconButton(
-                            onClick = { camOn = !camOn },
-                            modifier = Modifier.size(58.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.14f))
-                        ) {
-                            Icon(if (camOn) Icons.Default.Videocam else Icons.Default.VideocamOff, contentDescription = "Camera", tint = Color.White)
-                        }
-                    }
-                    IconButton(
-                        onClick = { speaker = !speaker },
-                        modifier = Modifier.size(58.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.14f))
-                    ) {
-                        Icon(Icons.Default.VolumeUp, contentDescription = "Speaker", tint = if (speaker) CyberCyan else Color.White)
-                    }
-                    IconButton(
-                        onClick = { onEndCall(elapsed) },
-                        modifier = Modifier.size(58.dp).clip(CircleShape).background(HotMagenta)
-                    ) {
-                        Icon(Icons.Default.CallEnd, contentDescription = "End Call", tint = Color.White)
-                    }
-                }
-            }
-        }
-    }
-}
-
-private fun Modifier.systemBarsPaddingCompat(): Modifier = this.statusBarsPadding().navigationBarsPadding()
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -1177,7 +1318,7 @@ private fun NewDirectChatSheet(
                             .clickable { onSelectProfile(selfProfile) }
                     ) {
                         Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            ProfileAvatar(selfProfile.avatarImage, selfProfile.avatarEmoji, selfProfile.cardTheme, size = 40.dp)
+                            ProfileAvatar(selfProfile.avatarImage, selfProfile.avatarEmoji, selfProfile.cardTheme, size = 40.dp, isOnline = true)
                             Spacer(Modifier.width(10.dp))
                             Column {
                                 Text("${selfProfile.displayName} (Saved Notes)", style = MaterialTheme.typography.titleMedium)
@@ -1187,6 +1328,7 @@ private fun NewDirectChatSheet(
                     }
                 }
                 items(profiles, key = { it.id }) { p ->
+                    val online = p.isCurrentlyOnline()
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceVariant,
                         shape = RoundedCornerShape(14.dp),
@@ -1195,11 +1337,15 @@ private fun NewDirectChatSheet(
                             .clickable { onSelectProfile(p) }
                     ) {
                         Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            ProfileAvatar(p.avatarImage, p.avatarEmoji, p.cardTheme, size = 40.dp)
+                            ProfileAvatar(p.avatarImage, p.avatarEmoji, p.cardTheme, size = 40.dp, isOnline = online)
                             Spacer(Modifier.width(10.dp))
                             Column {
                                 Text(p.displayName, style = MaterialTheme.typography.titleMedium)
-                                Text("@${p.username}", style = MaterialTheme.typography.labelSmall, color = NeonViolet)
+                                Text(
+                                    "@${p.username} • ${p.formattedPresence()}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (online) EmeraldCloseFriend else NeonViolet
+                                )
                             }
                         }
                     }

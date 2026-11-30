@@ -38,12 +38,13 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.LockReset
 import androidx.compose.material.icons.filled.ManageAccounts
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PauseCircleOutline
-import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PlayCircleOutline
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Vibration
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -92,7 +93,6 @@ import com.example.ui.theme.ElectricPurple
 import com.example.ui.theme.EmeraldCloseFriend
 import com.example.ui.theme.HotMagenta
 import com.example.ui.theme.NeonViolet
-import com.example.ui.theme.SolarGold
 import com.example.ui.theme.VibeCardThemes
 import com.example.ui.viewmodel.VibeMainViewModel
 import com.example.util.ImageUtils
@@ -150,7 +150,7 @@ fun ProfileScreen(
                         onClick = onOpenProfileManagement,
                         modifier = Modifier.testTag("open_profile_management_button")
                     ) {
-                        Icon(Icons.Default.ManageAccounts, contentDescription = "Manage profiles")
+                        Icon(Icons.Default.ManageAccounts, contentDescription = "Manage profiles and Google account")
                     }
                 }
             }
@@ -495,13 +495,16 @@ private fun EditProfileSheet(
 @Composable
 fun ProfileManagementScreen(
     viewModel: VibeMainViewModel,
-    phoneDisplay: String,
-    isPhoneVerified: Boolean,
+    googleEmail: String,
+    googleDisplayName: String,
+    googlePhotoUrl: String,
+    isEmailVerified: Boolean,
+    notificationSoundEnabled: Boolean,
+    notificationVibrationEnabled: Boolean,
     profiles: List<VibeProfile>,
     loggedOutProfileIds: Set<String>,
     activeProfileId: String?,
     onBack: () -> Unit,
-    onVerifyPhoneClick: () -> Unit,
     onCreateProfileRequest: () -> Unit,
     onOpenLoginSheet: (String) -> Unit,
     onRecoverPasswordClick: (String) -> Unit,
@@ -533,7 +536,7 @@ fun ProfileManagementScreen(
                     onClick = { onOpenLoginSheet("") },
                     modifier = Modifier.testTag("mgmt_login_existing_button")
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.Login, contentDescription = "Log into existing account", tint = NeonViolet)
+                    Icon(Icons.AutoMirrored.Filled.Login, contentDescription = "Log into existing profile", tint = NeonViolet)
                 }
                 IconButton(
                     onClick = onCreateProfileRequest,
@@ -549,11 +552,14 @@ fun ProfileManagementScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            // Verified Google Account Card
             item {
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceVariant,
                     shape = RoundedCornerShape(20.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("verified_google_account_card")
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Row(
@@ -561,9 +567,9 @@ fun ProfileManagementScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text("HIDU Mobile Identity", style = MaterialTheme.typography.labelLarge, color = CyberCyan)
+                            Text("Google Account Identity", style = MaterialTheme.typography.labelLarge, color = CyberCyan)
                             Surface(
-                                color = if (isPhoneVerified) EmeraldCloseFriend.copy(alpha = 0.16f) else SolarGold.copy(alpha = 0.16f),
+                                color = EmeraldCloseFriend.copy(alpha = 0.16f),
                                 shape = RoundedCornerShape(50)
                             ) {
                                 Row(
@@ -571,55 +577,99 @@ fun ProfileManagementScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(
-                                        imageVector = if (isPhoneVerified) Icons.Default.VerifiedUser else Icons.Default.PhoneAndroid,
+                                        imageVector = Icons.Default.VerifiedUser,
                                         contentDescription = null,
-                                        tint = if (isPhoneVerified) EmeraldCloseFriend else SolarGold,
+                                        tint = EmeraldCloseFriend,
                                         modifier = Modifier.size(13.dp)
                                     )
                                     Spacer(Modifier.width(4.dp))
                                     Text(
-                                        text = if (isPhoneVerified) "OTP Verified" else "Not Verified",
+                                        text = if (isEmailVerified) "Verified Email" else "Unverified",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = if (isPhoneVerified) EmeraldCloseFriend else SolarGold,
+                                        color = EmeraldCloseFriend,
                                         fontWeight = FontWeight.SemiBold
                                     )
                                 }
                             }
                         }
-                        Spacer(Modifier.height(6.dp))
+                        Spacer(Modifier.height(10.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            ProfileAvatar(
+                                avatarImage = googlePhotoUrl,
+                                avatarEmoji = "G",
+                                cardTheme = "electric_purple",
+                                size = 48.dp
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = googleDisplayName.ifBlank { "Google User" },
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = googleEmail.ifBlank { "Verified Google Account" },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
                         Text(
-                            phoneDisplay.ifBlank { "No mobile number linked yet" },
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            "${profiles.size} / 10 independent HIDU accounts under this identity.",
-                            style = MaterialTheme.typography.bodyMedium,
+                            "${profiles.size} / 10 independent HIDU profiles linked to this Google account.",
+                            style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Spacer(Modifier.height(12.dp))
-                        OutlinedButton(
-                            onClick = onVerifyPhoneClick,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("mgmt_verify_phone_button")
+                    }
+                }
+            }
+
+            // Notification Preferences Card
+            item {
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            "Notifications & Call Alerts",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.PhoneAndroid,
-                                contentDescription = null,
-                                tint = CyberCyan,
-                                modifier = Modifier.size(18.dp)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.NotificationsActive, contentDescription = null, tint = CyberCyan)
+                                Spacer(Modifier.width(10.dp))
+                                Text("Notification Sound", style = MaterialTheme.typography.bodyLarge)
+                            }
+                            Switch(
+                                checked = notificationSoundEnabled,
+                                onCheckedChange = { viewModel.toggleNotificationSound(it) },
+                                modifier = Modifier.testTag("notif_sound_switch")
                             )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = when {
-                                    phoneDisplay.isBlank() -> "Link & Verify Mobile via OTP"
-                                    isPhoneVerified -> "Change Verified Mobile via OTP"
-                                    else -> "Verify Mobile Number via OTP"
-                                }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Vibration, contentDescription = null, tint = NeonViolet)
+                                Spacer(Modifier.width(10.dp))
+                                Text("Vibration Alerts", style = MaterialTheme.typography.bodyLarge)
+                            }
+                            Switch(
+                                checked = notificationVibrationEnabled,
+                                onCheckedChange = { viewModel.toggleNotificationVibration(it) },
+                                modifier = Modifier.testTag("notif_vibration_switch")
                             )
                         }
                     }
@@ -651,7 +701,7 @@ fun ProfileManagementScreen(
                                 profile.avatarEmoji,
                                 profile.cardTheme,
                                 size = 46.dp,
-                                isOnline = !isLoggedOut && !profile.isDeactivated
+                                isOnline = !isLoggedOut && profile.isCurrentlyOnline()
                             )
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
@@ -659,8 +709,8 @@ fun ProfileManagementScreen(
                                 val statusText = when {
                                     isLoggedOut -> "Logged Out"
                                     profile.isDeactivated -> "Deactivated"
-                                    isActive -> "Active Now"
-                                    else -> "Logged In • Ready"
+                                    isActive -> "Active Now • ${profile.formattedPresence()}"
+                                    else -> "Logged In • ${profile.formattedPresence()}"
                                 }
                                 Text(
                                     "@${profile.username} • $statusText",
@@ -752,7 +802,7 @@ fun ProfileManagementScreen(
                 ) {
                     Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
-                    Text("Sign Out Verified Device Identity")
+                    Text("Sign Out of Google Account")
                 }
             }
         }
@@ -813,14 +863,14 @@ fun CreateProfileDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("New HIDU Account") },
+        title = { Text("New HIDU Profile") },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    "Create another independent HIDU account with its own username & password under your verified mobile number.",
+                    "Create another independent HIDU profile with its own @username and password under your verified Google account.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -932,7 +982,7 @@ fun CreateProfileDialog(
                     }
                 },
                 enabled = !isBusy,
-                modifier = Modifier.testTag("dialog_confirm_create_profile")
+                modifier = Modifier.testTag("dialog_create_profile_confirm")
             ) { Text("Create") }
         },
         dismissButton = {

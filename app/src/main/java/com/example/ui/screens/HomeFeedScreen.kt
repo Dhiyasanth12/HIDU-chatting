@@ -314,7 +314,7 @@ fun HomeFeedScreen(
                                         modifier = Modifier
                                             .size(8.dp)
                                             .clip(CircleShape)
-                                            .background(CyberCyan)
+                                            .background(if (friend.isCurrentlyOnline()) EmeraldCloseFriend else Color.Gray)
                                     )
                                     Spacer(Modifier.width(6.dp))
                                     Text(
@@ -473,6 +473,10 @@ fun HomeFeedScreen(
             profileUsername = activeProfile.username,
             notifications = list,
             onMarkRead = { viewModel.markNotificationRead(it) },
+            onOpenConversation = { convId ->
+                showNotifications = false
+                onOpenConversation(convId)
+            },
             onDismiss = { showNotifications = false }
         )
     }
@@ -942,6 +946,7 @@ private fun NotificationsBottomSheet(
     profileUsername: String,
     notifications: List<ProfileNotification>,
     onMarkRead: (ProfileNotification) -> Unit,
+    onOpenConversation: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -972,7 +977,12 @@ private fun NotificationsBottomSheet(
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { onMarkRead(notif) }
+                                .clickable {
+                                    onMarkRead(notif)
+                                    if (notif.conversationId.isNotBlank()) {
+                                        onOpenConversation(notif.conversationId)
+                                    }
+                                }
                         ) {
                             Row(
                                 modifier = Modifier.padding(12.dp),
@@ -981,8 +991,12 @@ private fun NotificationsBottomSheet(
                                 Text(
                                     when (notif.type) {
                                         "like" -> "❤️"
-                                        "comment" -> "💬"
+                                        "comment" -> "💭"
                                         "follow" -> "⚡"
+                                        "message" -> "💬"
+                                        "reply" -> "↩️"
+                                        "incoming_call" -> "📞"
+                                        "missed_call" -> "📵"
                                         else -> "✨"
                                     },
                                     fontSize = 20.sp

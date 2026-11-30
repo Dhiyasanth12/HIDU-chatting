@@ -7,7 +7,6 @@ import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -36,12 +35,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.MarkEmailRead
 import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -49,8 +48,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -90,10 +87,8 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.NoCredentialException
 import com.example.R
-import com.example.data.model.CountryCodeOption
-import com.example.data.model.SupportedCountryCodes
-import com.example.data.model.UserAccount
 import com.example.data.model.VibeMoodOptions
 import com.example.data.model.VibeProfile
 import com.example.ui.components.ProfileAvatar
@@ -104,7 +99,6 @@ import com.example.ui.theme.HotMagenta
 import com.example.ui.theme.MidnightBlack
 import com.example.ui.theme.NeonViolet
 import com.example.ui.theme.VibeCardThemes
-import com.example.ui.viewmodel.PhoneOtpMode
 import com.example.util.ImageUtils
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
@@ -118,7 +112,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 
-private const val AUTH_TAG = "VibeAuth"
+private const val AUTH_TAG = "HiduGoogleAuth"
 
 @Composable
 fun AuthScreen(
@@ -129,31 +123,22 @@ fun AuthScreen(
     val credentialManager = remember { CredentialManager.create(context) }
 
     var isLoading by remember { mutableStateOf(false) }
+    var isCheckingSession by remember { mutableStateOf(true) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
-    var showPhoneOtpScreen by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         attemptAutoSignIn(
             context = context,
             credentialManager = credentialManager,
-            onAuthSuccess = onAuthSuccess,
-            onUnauthenticated = {},
+            onAuthSuccess = {
+                isCheckingSession = false
+                onAuthSuccess()
+            },
+            onUnauthenticated = {
+                isCheckingSession = false
+            },
             scope = scope
         )
-    }
-
-    if (showPhoneOtpScreen) {
-        PhoneOtpVerificationScreen(
-            mode = PhoneOtpMode.SIGN_IN,
-            showBackButton = true,
-            allowUnverifiedFallback = false,
-            onBack = { showPhoneOtpScreen = false },
-            onVerifiedComplete = { _, _, _ ->
-                showPhoneOtpScreen = false
-                onAuthSuccess()
-            }
-        )
-        return
     }
 
     Box(
@@ -223,7 +208,7 @@ fun AuthScreen(
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = "Next-gen social network, real-time encrypted-feel chats, stories, audio rooms & multi-profile switching.",
+                        text = "Real-time messaging, live WebRTC voice & video calls, stories, audio rooms & multi-profile switching.",
                         style = MaterialTheme.typography.bodyLarge,
                         color = Color.White.copy(alpha = 0.8f),
                         textAlign = TextAlign.Center
@@ -232,7 +217,7 @@ fun AuthScreen(
                     Spacer(Modifier.height(24.dp))
 
                     Surface(
-                        color = Color(0xFF141022).copy(alpha = 0.9f),
+                        color = Color(0xFF141022).copy(alpha = 0.92f),
                         shape = RoundedCornerShape(28.dp),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -254,13 +239,21 @@ fun AuthScreen(
                                 )
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    text = "One Identity • Multiple HIDU Profiles",
+                                    text = "Verified Google Account Sign-In",
                                     style = MaterialTheme.typography.labelLarge,
                                     color = CyberCyan
                                 )
                             }
 
-                            Spacer(Modifier.height(18.dp))
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                text = "Sign in securely with your Google account. Your verified email, name, and profile photo sync automatically.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color.White.copy(alpha = 0.72f),
+                                textAlign = TextAlign.Center
+                            )
+
+                            Spacer(Modifier.height(20.dp))
 
                             Button(
                                 onClick = {
@@ -281,7 +274,7 @@ fun AuthScreen(
                                         onAuthCancelled = { isLoading = false }
                                     )
                                 },
-                                enabled = !isLoading,
+                                enabled = !isLoading && !isCheckingSession,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(54.dp)
@@ -289,52 +282,36 @@ fun AuthScreen(
                                 shape = RoundedCornerShape(16.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = ElectricPurple)
                             ) {
-                                if (isLoading) {
+                                if (isLoading || isCheckingSession) {
                                     CircularProgressIndicator(
                                         modifier = Modifier.size(22.dp),
                                         color = Color.White,
                                         strokeWidth = 2.dp
                                     )
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(
+                                        text = if (isCheckingSession) "Restoring session..." else "Signing in...",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = Color.White
+                                    )
                                 } else {
                                     Text(
                                         text = "Continue with Google",
                                         style = MaterialTheme.typography.titleMedium,
-                                        color = Color.White
+                                        color = Color.White,
+                                        fontWeight = FontWeight.SemiBold
                                     )
                                 }
                             }
 
-                            Spacer(Modifier.height(12.dp))
-
-                            OutlinedButton(
-                                onClick = { showPhoneOtpScreen = true },
-                                enabled = !isLoading,
-                                shape = RoundedCornerShape(16.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(52.dp)
-                                    .testTag("toggle_phone_auth_button")
-                            ) {
-                                Icon(
-                                    Icons.Default.PhoneAndroid,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                    tint = CyberCyan
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = "Sign in with Mobile Number OTP (+91)",
-                                    color = Color.White,
-                                    style = MaterialTheme.typography.titleMedium
-                                )
-                            }
-
                             if (!errorMessage.isNullOrBlank()) {
-                                Spacer(Modifier.height(12.dp))
+                                Spacer(Modifier.height(14.dp))
                                 Surface(
                                     color = MaterialTheme.colorScheme.error.copy(alpha = 0.16f),
                                     shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.fillMaxWidth()
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("auth_error_banner")
                                 ) {
                                     Text(
                                         text = errorMessage.orEmpty(),
@@ -360,7 +337,7 @@ fun AuthScreen(
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = "Secured by Firebase Authentication & App Check",
+                            text = "Secured by Google OAuth, Firebase Auth & App Check",
                             style = MaterialTheme.typography.labelSmall,
                             color = Color.White.copy(alpha = 0.55f)
                         )
@@ -372,11 +349,115 @@ fun AuthScreen(
 }
 
 @Composable
-fun MobileAndProfileSetupScreen(
-    existingAccount: UserAccount?,
+fun GoogleEmailVerificationRequiredScreen(
+    email: String,
+    isChecking: Boolean,
+    statusMessage: String?,
+    onSendVerificationEmail: () -> Unit,
+    onRefreshVerification: () -> Unit,
+    onSignOut: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .systemBarsPadding()
+            .padding(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(28.dp),
+            modifier = Modifier
+                .widthIn(max = 520.dp)
+                .fillMaxWidth()
+                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(28.dp))
+                .testTag("email_verification_required_screen")
+        ) {
+            Column(
+                modifier = Modifier.padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Surface(
+                    color = ElectricPurple.copy(alpha = 0.18f),
+                    shape = CircleShape,
+                    modifier = Modifier.size(72.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Default.MarkEmailRead,
+                            contentDescription = "Email verification required",
+                            tint = CyberCyan,
+                            modifier = Modifier.size(36.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+                Text(
+                    text = "Verify Your Google Email",
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "HIDU only grants access to verified Google accounts. Please verify $email and tap recheck below.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+                if (!statusMessage.isNullOrBlank()) {
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = statusMessage,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = CyberCyan,
+                        textAlign = TextAlign.Center
+                    )
+                }
+                Spacer(Modifier.height(20.dp))
+                Button(
+                    onClick = onRefreshVerification,
+                    enabled = !isChecking,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .testTag("recheck_email_verification_button")
+                ) {
+                    if (isChecking) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
+                    } else {
+                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("I've Verified — Recheck Status")
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = onSendVerificationEmail,
+                    enabled = !isChecking,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                ) {
+                    Text("Resend Verification Email")
+                }
+                Spacer(Modifier.height(10.dp))
+                TextButton(onClick = onSignOut) {
+                    Text("Sign Out & Choose Another Google Account", color = HotMagenta)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun GoogleProfileSetupScreen(
+    googleDisplayName: String,
+    googleEmail: String,
+    googlePhotoUrl: String,
     isBusy: Boolean,
     onCheckUsername: suspend (String) -> Boolean?,
-    onSavePhone: (countryCode: String, phone: String, verified: Boolean) -> Unit,
     onCreateFirstProfile: (
         username: String,
         displayName: String,
@@ -391,24 +472,27 @@ fun MobileAndProfileSetupScreen(
     onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
-
-    var phoneStepDone by remember(existingAccount) {
-        mutableStateOf(existingAccount != null && existingAccount.phoneNumber.isNotBlank())
+    val suggestedHandle = remember(googleEmail) {
+        googleEmail.substringBefore("@")
+            .lowercase()
+            .filter { it.isLetterOrDigit() || it == '_' || it == '.' }
+            .take(24)
     }
 
-    // Profile creation fields
-    var username by remember { mutableStateOf("") }
+    var username by remember(suggestedHandle) { mutableStateOf(suggestedHandle) }
     var usernameAvailable by remember { mutableStateOf<Boolean?>(null) }
     var checkingUsername by remember { mutableStateOf(false) }
-    var displayName by remember { mutableStateOf("") }
+    var displayName by remember(googleDisplayName) {
+        mutableStateOf(googleDisplayName.ifBlank { googleEmail.substringBefore("@") }.take(50))
+    }
     var password by remember { mutableStateOf("") }
     var confirmPassword by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
-    var bio by remember { mutableStateOf("Vibing on next-gen social ⚡") }
+    var bio by remember { mutableStateOf("Connected on HIDU ⚡") }
     var selectedEmoji by remember { mutableStateOf("⚡") }
-    var avatarImageData by remember { mutableStateOf("") }
+    var avatarImageData by remember(googlePhotoUrl) { mutableStateOf(googlePhotoUrl) }
     var selectedTheme by remember { mutableStateOf("electric_purple") }
-    var selectedMood by remember { mutableStateOf(VibeMoodOptions.first()) }
+    val selectedMood = remember { VibeMoodOptions.first() }
     var localError by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(username) {
@@ -432,23 +516,6 @@ fun MobileAndProfileSetupScreen(
         }
     }
 
-    if (!phoneStepDone) {
-        PhoneOtpVerificationScreen(
-            mode = PhoneOtpMode.LINK_ACCOUNT,
-            initialCountryCode = existingAccount?.phoneCountryCode?.ifBlank { "+91" } ?: "+91",
-            initialPhoneDigits = existingAccount?.phoneNumber.orEmpty(),
-            stepBadgeText = "Step 1 of 2 • Mobile Identity",
-            showBackButton = false,
-            allowUnverifiedFallback = true,
-            onVerifiedComplete = { dialCode, digits, verified ->
-                onSavePhone(dialCode, digits, verified)
-                phoneStepDone = true
-            },
-            onSignOutClick = onSignOut
-        )
-        return
-    }
-
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -468,7 +535,7 @@ fun MobileAndProfileSetupScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Step 2 of 2 • First HIDU Profile",
+                    text = "HIDU Profile Setup",
                     style = MaterialTheme.typography.labelLarge,
                     color = CyberCyan
                 )
@@ -477,237 +544,259 @@ fun MobileAndProfileSetupScreen(
                 }
             }
 
-            Spacer(Modifier.height(12.dp))
-
-            run {
+            if (googleEmail.isNotBlank()) {
                 Surface(
-                    color = MaterialTheme.colorScheme.surface,
-                    shape = RoundedCornerShape(24.dp),
-                    modifier = Modifier
-                        .widthIn(max = 560.dp)
-                        .fillMaxWidth()
-                        .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(24.dp))
+                    color = EmeraldCloseFriend.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier.padding(top = 4.dp, bottom = 12.dp)
                 ) {
-                    Column(
-                        modifier = Modifier.padding(20.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            "Craft Your HIDU Persona",
-                            style = MaterialTheme.typography.headlineMedium,
-                            fontWeight = FontWeight.Bold
+                        Icon(
+                            Icons.Default.VerifiedUser,
+                            contentDescription = "Verified Google email",
+                            tint = EmeraldCloseFriend,
+                            modifier = Modifier.size(16.dp)
                         )
-                        Spacer(Modifier.height(4.dp))
+                        Spacer(Modifier.width(6.dp))
                         Text(
-                            "You can create additional independent profiles anytime from your Profile Switcher.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center
+                            text = "Verified: $googleEmail",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = EmeraldCloseFriend
                         )
+                    }
+                }
+            }
 
-                        Spacer(Modifier.height(16.dp))
-                        Box(contentAlignment = Alignment.BottomEnd) {
-                            ProfileAvatar(
-                                avatarImage = avatarImageData,
-                                avatarEmoji = selectedEmoji,
-                                cardTheme = selectedTheme,
-                                size = 88.dp,
-                                hasStoryRing = true
-                            )
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shape = RoundedCornerShape(24.dp),
+                modifier = Modifier
+                    .widthIn(max = 560.dp)
+                    .fillMaxWidth()
+                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(24.dp))
+            ) {
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        "Craft Your HIDU Profile",
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Your Google photo and name are pre-filled. Choose a unique @handle and profile password.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+
+                    Spacer(Modifier.height(16.dp))
+                    Box(contentAlignment = Alignment.BottomEnd) {
+                        ProfileAvatar(
+                            avatarImage = avatarImageData,
+                            avatarEmoji = selectedEmoji,
+                            cardTheme = selectedTheme,
+                            size = 88.dp,
+                            hasStoryRing = true
+                        )
+                        Surface(
+                            color = ElectricPurple,
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clickable {
+                                    photoPicker.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                }
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Default.PhotoCamera,
+                                    contentDescription = "Choose profile photo",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(12.dp))
+                    val emojis = listOf("⚡", "🌙", "🎧", "🔥", "🦋", "✨", "🚀", "💎")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        emojis.forEach { em ->
                             Surface(
-                                color = ElectricPurple,
+                                color = if (selectedEmoji == em && avatarImageData.isBlank()) ElectricPurple else MaterialTheme.colorScheme.surfaceVariant,
                                 shape = CircleShape,
                                 modifier = Modifier
-                                    .size(32.dp)
+                                    .size(36.dp)
                                     .clickable {
-                                        photoPicker.launch(
-                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                        )
+                                        avatarImageData = ""
+                                        selectedEmoji = em
                                     }
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        Icons.Default.PhotoCamera,
-                                        contentDescription = "Choose profile photo",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(16.dp)
+                                Box(contentAlignment = Alignment.Center) { Text(em, fontSize = 18.sp) }
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(16.dp))
+                    OutlinedTextField(
+                        value = username,
+                        onValueChange = { username = it.lowercase().filter { c -> c.isLetterOrDigit() || c == '_' || c == '.' }.take(30) },
+                        label = { Text("Unique Handle (e.g. alex_hidu)") },
+                        prefix = { Text("@") },
+                        singleLine = true,
+                        isError = usernameAvailable == false,
+                        supportingText = {
+                            when {
+                                username.isNotBlank() && username.length < 3 ->
+                                    Text("At least 3 characters (a-z, 0-9, _, .)")
+                                checkingUsername ->
+                                    Text("Checking availability...", color = CyberCyan)
+                                usernameAvailable == true ->
+                                    Text("@$username is available", color = EmeraldCloseFriend)
+                                usernameAvailable == false ->
+                                    Text("@$username is already taken", color = HotMagenta)
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("setup_username_input")
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = displayName,
+                        onValueChange = { displayName = it.take(50) },
+                        label = { Text("Display Name") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("setup_displayname_input")
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it.take(64) },
+                        label = { Text("Profile Password (min 6 chars)") },
+                        singleLine = true,
+                        visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        trailingIcon = {
+                            IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                                Icon(
+                                    imageVector = if (passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                    contentDescription = if (passwordVisible) "Hide password" else "Show password"
+                                )
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("setup_password_input")
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = confirmPassword,
+                        onValueChange = { confirmPassword = it.take(64) },
+                        label = { Text("Confirm Password") },
+                        singleLine = true,
+                        visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        isError = confirmPassword.isNotEmpty() && confirmPassword != password,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("setup_confirm_password_input")
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = bio,
+                        onValueChange = { bio = it.take(240) },
+                        label = { Text("Bio") },
+                        maxLines = 3,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Spacer(Modifier.height(14.dp))
+                    Text(
+                        "Animated Card Theme",
+                        style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.align(Alignment.Start)
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        VibeCardThemes.forEach { theme ->
+                            val picked = selectedTheme == theme.id
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(38.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Brush.linearGradient(listOf(theme.primary, theme.secondary)))
+                                    .border(
+                                        width = if (picked) 2.5.dp else 1.dp,
+                                        color = if (picked) CyberCyan else Color.White.copy(alpha = 0.2f),
+                                        shape = RoundedCornerShape(12.dp)
+                                    )
+                                    .clickable { selectedTheme = theme.id },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (picked) {
+                                    Icon(Icons.Default.Check, contentDescription = theme.label, tint = Color.White, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(18.dp))
+                    Button(
+                        onClick = {
+                            when {
+                                username.length < 3 ->
+                                    localError = "Enter a unique username (3+ characters)"
+                                usernameAvailable == false ->
+                                    localError = "@$username is already taken. Choose another handle."
+                                displayName.isBlank() ->
+                                    localError = "Enter your display name"
+                                password.length < 6 ->
+                                    localError = "Create a password of at least 6 characters"
+                                password != confirmPassword ->
+                                    localError = "Passwords do not match"
+                                else -> {
+                                    localError = null
+                                    onCreateFirstProfile(
+                                        username,
+                                        displayName,
+                                        bio,
+                                        selectedEmoji,
+                                        avatarImageData,
+                                        selectedTheme,
+                                        selectedMood.first,
+                                        selectedMood.second,
+                                        password
                                     )
                                 }
                             }
-                        }
-
-                        Spacer(Modifier.height(12.dp))
-                        val emojis = listOf("⚡", "🌙", "🎧", "🔥", "🦋", "✨", "🚀", "💎")
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            emojis.forEach { em ->
-                                Surface(
-                                    color = if (selectedEmoji == em && avatarImageData.isBlank()) ElectricPurple else MaterialTheme.colorScheme.surfaceVariant,
-                                    shape = CircleShape,
-                                    modifier = Modifier
-                                        .size(36.dp)
-                                        .clickable {
-                                            avatarImageData = ""
-                                            selectedEmoji = em
-                                        }
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) { Text(em, fontSize = 18.sp) }
-                                }
-                            }
-                        }
-
-                        Spacer(Modifier.height(16.dp))
-                        OutlinedTextField(
-                            value = username,
-                            onValueChange = { username = it.lowercase().filter { c -> c.isLetterOrDigit() || c == '_' || c == '.' }.take(30) },
-                            label = { Text("Unique Handle (e.g. arjun_vibes)") },
-                            prefix = { Text("@") },
-                            singleLine = true,
-                            isError = usernameAvailable == false,
-                            supportingText = {
-                                when {
-                                    username.isNotBlank() && username.length < 3 ->
-                                        Text("At least 3 characters (a-z, 0-9, _, .)")
-                                    checkingUsername ->
-                                        Text("Checking availability...", color = CyberCyan)
-                                    usernameAvailable == true ->
-                                        Text("@$username is available", color = EmeraldCloseFriend)
-                                    usernameAvailable == false ->
-                                        Text("@$username is already taken", color = HotMagenta)
-                                }
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("setup_username_input")
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        OutlinedTextField(
-                            value = displayName,
-                            onValueChange = { displayName = it.take(50) },
-                            label = { Text("Display Name") },
-                            singleLine = true,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("setup_displayname_input")
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        OutlinedTextField(
-                            value = password,
-                            onValueChange = { password = it.take(64) },
-                            label = { Text("Account Password (min 6 chars)") },
-                            singleLine = true,
-                            visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                            trailingIcon = {
-                                IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                                    Icon(
-                                        imageVector = if (passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                        contentDescription = if (passwordVisible) "Hide password" else "Show password"
-                                    )
-                                }
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("setup_password_input")
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        OutlinedTextField(
-                            value = confirmPassword,
-                            onValueChange = { confirmPassword = it.take(64) },
-                            label = { Text("Confirm Password") },
-                            singleLine = true,
-                            visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                            isError = confirmPassword.isNotEmpty() && confirmPassword != password,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("setup_confirm_password_input")
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        OutlinedTextField(
-                            value = bio,
-                            onValueChange = { bio = it.take(240) },
-                            label = { Text("Bio") },
-                            maxLines = 3,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-
-                        Spacer(Modifier.height(14.dp))
-                        Text(
-                            "Animated Card Theme",
-                            style = MaterialTheme.typography.labelLarge,
-                            modifier = Modifier.align(Alignment.Start)
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            VibeCardThemes.forEach { theme ->
-                                val picked = selectedTheme == theme.id
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(38.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(Brush.linearGradient(listOf(theme.primary, theme.secondary)))
-                                        .border(
-                                            width = if (picked) 2.5.dp else 1.dp,
-                                            color = if (picked) CyberCyan else Color.White.copy(alpha = 0.2f),
-                                            shape = RoundedCornerShape(12.dp)
-                                        )
-                                        .clickable { selectedTheme = theme.id },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (picked) {
-                                        Icon(Icons.Default.Check, contentDescription = theme.label, tint = Color.White, modifier = Modifier.size(16.dp))
-                                    }
-                                }
-                            }
-                        }
-
-                        Spacer(Modifier.height(18.dp))
-                        Button(
-                            onClick = {
-                                when {
-                                    username.length < 3 ->
-                                        localError = "Enter a unique username (3+ characters)"
-                                    usernameAvailable == false ->
-                                        localError = "@$username is already taken. Choose another handle."
-                                    displayName.isBlank() ->
-                                        localError = "Enter your display name"
-                                    password.length < 6 ->
-                                        localError = "Create a password of at least 6 characters"
-                                    password != confirmPassword ->
-                                        localError = "Passwords do not match"
-                                    else -> {
-                                        localError = null
-                                        onCreateFirstProfile(
-                                            username,
-                                            displayName,
-                                            bio,
-                                            selectedEmoji,
-                                            avatarImageData,
-                                            selectedTheme,
-                                            selectedMood.first,
-                                            selectedMood.second,
-                                            password
-                                        )
-                                    }
-                                }
-                            },
-                            enabled = !isBusy,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(52.dp)
-                                .testTag("create_first_profile_button")
-                        ) {
-                            if (isBusy) {
-                                CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
-                            } else {
-                                Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text("Create Account & Enter HIDU")
-                            }
+                        },
+                        enabled = !isBusy,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .testTag("create_first_profile_button")
+                    ) {
+                        if (isBusy) {
+                            CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Create Profile & Enter HIDU")
                         }
                     }
                 }
@@ -728,7 +817,7 @@ fun MobileAndProfileSetupScreen(
 @Composable
 fun ProfileAccountsLoginScreen(
     profiles: List<VibeProfile>,
-    phoneDisplay: String,
+    googleEmail: String,
     isBusy: Boolean,
     onLoginWithPassword: (username: String, password: String, onSuccess: () -> Unit, onError: (String) -> Unit) -> Unit,
     onRecoverPasswordClick: (prefillUsername: String) -> Unit,
@@ -758,18 +847,18 @@ fun ProfileAccountsLoginScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("HIDU Accounts", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                Text("HIDU Profiles", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
                 TextButton(
                     onClick = onSignOutRoot,
                     modifier = Modifier.testTag("sign_out_root_button")
                 ) {
                     Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, tint = HotMagenta, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Switch Device ID", color = HotMagenta)
+                    Text("Switch Google", color = HotMagenta)
                 }
             }
 
-            if (phoneDisplay.isNotBlank()) {
+            if (googleEmail.isNotBlank()) {
                 Surface(
                     color = ElectricPurple.copy(alpha = 0.16f),
                     shape = RoundedCornerShape(50),
@@ -781,7 +870,7 @@ fun ProfileAccountsLoginScreen(
                     ) {
                         Icon(Icons.Default.VerifiedUser, contentDescription = null, tint = CyberCyan, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Verified Mobile: $phoneDisplay", style = MaterialTheme.typography.labelLarge, color = CyberCyan)
+                        Text("Google Account: $googleEmail", style = MaterialTheme.typography.labelLarge, color = CyberCyan)
                     }
                 }
             }
@@ -790,7 +879,7 @@ fun ProfileAccountsLoginScreen(
 
             if (profiles.isNotEmpty()) {
                 Text(
-                    "Select an Account to Log In",
+                    "Select a Profile to Log In",
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.align(Alignment.Start)
                 )
@@ -846,7 +935,7 @@ fun ProfileAccountsLoginScreen(
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "Enter your HIDU handle and account password.",
+                        "Enter your HIDU handle and profile password.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -928,23 +1017,23 @@ fun ProfileAccountsLoginScreen(
                         onClick = { onRecoverPasswordClick(username) },
                         modifier = Modifier.align(Alignment.CenterHorizontally)
                     ) {
-                        Text("Forgot password? Recover with Mobile", color = NeonViolet)
+                        Text("Forgot password? Recover with Verified Google Email", color = NeonViolet)
+                    }
+
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
+
+                    OutlinedButton(
+                        onClick = onCreateNewProfileClick,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("account_login_create_new")
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Create Another HIDU Profile")
                     }
                 }
-            }
-
-            Spacer(Modifier.height(16.dp))
-            OutlinedButton(
-                onClick = onCreateNewProfileClick,
-                modifier = Modifier
-                    .widthIn(max = 560.dp)
-                    .fillMaxWidth()
-                    .height(50.dp)
-                    .testTag("create_another_profile_button")
-            ) {
-                Icon(Icons.Default.Add, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text("Create New HIDU Account")
             }
         }
     }
@@ -975,9 +1064,9 @@ fun UsernamePasswordLoginSheet(
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text("Log into HIDU Account", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+            Text("Log Into HIDU Profile", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
             Text(
-                "Enter the username and password for the HIDU account under your verified mobile identity.",
+                "Enter your handle and password to unlock this profile on your device.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -1047,22 +1136,22 @@ fun UsernamePasswordLoginSheet(
                 },
                 modifier = Modifier.align(Alignment.CenterHorizontally)
             ) {
-                Text("Forgot password? Recover via Mobile", color = NeonViolet)
+                Text("Forgot password? Recover with Verified Google Email", color = NeonViolet)
             }
         }
     }
 }
 
 @Composable
-fun MobilePasswordRecoveryDialog(
+fun GoogleEmailPasswordRecoveryDialog(
     initialUsername: String,
-    phoneHint: String,
+    googleEmailHint: String,
     isBusy: Boolean,
-    onRecover: (username: String, newPassword: String, mobileDigits: String, onSuccess: () -> Unit, onError: (String) -> Unit) -> Unit,
+    onRecover: (username: String, newPassword: String, confirmedEmail: String, onSuccess: () -> Unit, onError: (String) -> Unit) -> Unit,
     onDismiss: () -> Unit
 ) {
     var username by remember(initialUsername) { mutableStateOf(initialUsername) }
-    var mobileDigits by remember { mutableStateOf("") }
+    var confirmedEmail by remember(googleEmailHint) { mutableStateOf(googleEmailHint) }
     var newPassword by remember { mutableStateOf("") }
     var confirmPassword by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
@@ -1070,15 +1159,11 @@ fun MobilePasswordRecoveryDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Recover Account Password") },
+        title = { Text("Recover Profile Password") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    if (phoneHint.isNotBlank()) {
-                        "Verify your registered mobile number ($phoneHint) to reset the password for your HIDU profile."
-                    } else {
-                        "Confirm your registered mobile number to reset your HIDU account password."
-                    },
+                    "Confirm your verified Google account email to reset the password for your HIDU profile.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1094,15 +1179,14 @@ fun MobilePasswordRecoveryDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
-                    value = mobileDigits,
+                    value = confirmedEmail,
                     onValueChange = {
-                        mobileDigits = it.filter(Char::isDigit).take(15)
+                        confirmedEmail = it.trim().take(120)
                         errorText = null
                     },
-                    label = { Text("Registered Mobile Number") },
-                    placeholder = { Text("Enter mobile digits") },
+                    label = { Text("Verified Google Email") },
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
@@ -1145,13 +1229,13 @@ fun MobilePasswordRecoveryDialog(
                 onClick = {
                     when {
                         username.length < 3 -> errorText = "Enter valid username"
-                        mobileDigits.length < 6 -> errorText = "Enter your registered mobile number"
+                        confirmedEmail.isBlank() || !confirmedEmail.contains("@") -> errorText = "Enter your verified Google email"
                         newPassword.length < 6 -> errorText = "New password must be at least 6 characters"
                         newPassword != confirmPassword -> errorText = "Passwords do not match"
                         else -> onRecover(
                             username,
                             newPassword,
-                            mobileDigits,
+                            confirmedEmail,
                             { onDismiss() },
                             { err -> errorText = err }
                         )
@@ -1169,7 +1253,7 @@ fun MobilePasswordRecoveryDialog(
 }
 
 fun attemptAutoSignIn(
-    context: android.content.Context,
+    context: Context,
     credentialManager: CredentialManager,
     onAuthSuccess: () -> Unit,
     onUnauthenticated: () -> Unit,
@@ -1213,7 +1297,7 @@ fun attemptAutoSignIn(
 }
 
 fun onGoogleSignInClicked(
-    context: android.content.Context,
+    context: Context,
     credentialManager: CredentialManager,
     onAuthSuccess: () -> Unit,
     onAuthError: (String) -> Unit,
@@ -1223,13 +1307,13 @@ fun onGoogleSignInClicked(
     val clientId = try {
         context.getString(R.string.default_web_client_id)
     } catch (_: Exception) {
-        onAuthError("Google Sign-In configuration missing: default_web_client_id not found")
+        onAuthError("Google Sign-In configuration missing: default_web_client_id not found.")
         return
     }
 
     val activity = context.findActivity()
     if (activity == null) {
-        onAuthError("Unable to find host Activity for Google Sign-In")
+        onAuthError("Unable to start Google Sign-In from this context.")
         return
     }
     val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
@@ -1242,17 +1326,24 @@ fun onGoogleSignInClicked(
             if (credential is CustomCredential && credential.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val googleIdToken = GoogleIdTokenCredential.createFrom(credential.data).idToken
                 val authCredential = GoogleAuthProvider.getCredential(googleIdToken, null)
-                Firebase.auth.signInWithCredential(authCredential).await()
-                onAuthSuccess()
+                val authResult = Firebase.auth.signInWithCredential(authCredential).await()
+                if (authResult.user == null) {
+                    onAuthError("Google authentication succeeded but returned no user session.")
+                } else {
+                    onAuthSuccess()
+                }
             } else {
-                onAuthError("Unexpected credential type")
+                onAuthError("Unexpected credential type returned by Google Sign-In.")
             }
         } catch (e: GetCredentialCancellationException) {
-            Log.w(AUTH_TAG, "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
+            Log.w(AUTH_TAG, "Google Sign-In flow cancelled: ${e.message}", e)
             onAuthCancelled()
+        } catch (e: NoCredentialException) {
+            Log.w(AUTH_TAG, "No Google account available on device: ${e.message}", e)
+            onAuthError("No Google account found on this device. Please add a Google account in device settings.")
         } catch (e: Exception) {
             Log.e(AUTH_TAG, "Google Sign-In failed", e)
-            onAuthError(e.localizedMessage ?: "Sign in failed")
+            onAuthError(e.localizedMessage ?: "Google Sign-In failed. Please try again.")
         }
     }
 }

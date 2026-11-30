@@ -2,24 +2,30 @@
   "entities": {
     "UserAccount": {
       "title": "UserAccount",
-      "description": "Private authenticated account record linking one verified Firebase Auth user and mobile number to multiple independent VIBE profiles.",
+      "description": "Private authenticated Google account record linking one verified Google Firebase Auth user to multiple independent HIDU profiles, real-time presence, and notification preferences.",
       "type": "object",
       "properties": {
         "userId": { "type": "string", "description": "Firebase Auth UID" },
-        "phoneCountryCode": { "type": "string", "description": "Dialing code defaulting to +91" },
-        "phoneNumber": { "type": "string", "description": "Mobile number digits" },
-        "phoneVerified": { "type": "boolean", "description": "Whether phone OTP verification completed" },
-        "activeProfileId": { "type": "string", "description": "Last active VIBE profile ID" },
+        "email": { "type": "string", "description": "Verified Google account email" },
+        "emailVerified": { "type": "boolean", "description": "Whether Google account email is verified" },
+        "displayName": { "type": "string", "description": "Google account display name" },
+        "photoUrl": { "type": "string", "description": "Google account profile picture URL" },
+        "activeProfileId": { "type": "string", "description": "Last active HIDU profile ID" },
         "profileCount": { "type": "integer", "description": "Active profile count for abuse rate-limiting" },
         "isDarkMode": { "type": "boolean", "description": "Preferred theme mode" },
+        "isOnline": { "type": "boolean", "description": "Current real-time connection status" },
+        "lastSeenAtMillis": { "type": "integer", "description": "Epoch millis of last heartbeat or disconnect" },
+        "activeSessionIds": { "type": "array", "description": "Active multi-device session IDs (max 10)" },
+        "notificationSoundEnabled": { "type": "boolean", "description": "Notification sound toggle" },
+        "notificationVibrationEnabled": { "type": "boolean", "description": "Notification vibration toggle" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
       },
-      "required": ["userId", "phoneCountryCode", "phoneNumber", "phoneVerified", "profileCount", "createdAt", "updatedAt"]
+      "required": ["userId", "email", "emailVerified", "profileCount", "createdAt", "updatedAt"]
     },
     "VibeProfile": {
       "title": "VibeProfile",
-      "description": "Independent VIBE social profile belonging to an ownerUid with its own handle, bio, mood, theme, and stats.",
+      "description": "Independent HIDU social profile belonging to an ownerUid with its own handle, bio, mood, theme, stats, and real-time presence.",
       "type": "object",
       "properties": {
         "ownerUid": { "type": "string" },
@@ -35,6 +41,7 @@
         "anonymousDiscovery": { "type": "boolean" },
         "isDeactivated": { "type": "boolean" },
         "isOnline": { "type": "boolean" },
+        "lastSeenAtMillis": { "type": "integer" },
         "followersCount": { "type": "integer" },
         "followingCount": { "type": "integer" },
         "postsCount": { "type": "integer" },
@@ -46,7 +53,7 @@
     },
     "Post": {
       "title": "Post",
-      "description": "Social feed post or short-video reel authored by a VIBE profile.",
+      "description": "Social feed post or short-video reel authored by a HIDU profile.",
       "type": "object",
       "properties": {
         "ownerUid": { "type": "string" },
@@ -84,7 +91,7 @@
     },
     "PostComment": {
       "title": "PostComment",
-      "description": "Comment authored by a VIBE profile on a post.",
+      "description": "Comment authored by a HIDU profile on a post.",
       "type": "object",
       "properties": {
         "postId": { "type": "string" },
@@ -99,7 +106,7 @@
     },
     "ProfileCredential": {
       "title": "ProfileCredential",
-      "description": "Owner-only salted PBKDF2 password hash, recovery phone, and session logout state for an individual VIBE profile.",
+      "description": "Owner-only salted PBKDF2 password hash, verified Google recovery email, and session logout state for an individual HIDU profile.",
       "type": "object",
       "properties": {
         "ownerUid": { "type": "string" },
@@ -107,7 +114,7 @@
         "username": { "type": "string" },
         "passwordHash": { "type": "string" },
         "passwordSalt": { "type": "string" },
-        "recoveryPhoneE164": { "type": "string" },
+        "recoveryEmail": { "type": "string" },
         "isLoggedOut": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -116,7 +123,7 @@
     },
     "UsernameReservation": {
       "title": "UsernameReservation",
-      "description": "Atomic unique username registry preventing duplicate handles across VIBE.",
+      "description": "Atomic unique username registry preventing duplicate handles across HIDU.",
       "type": "object",
       "properties": {
         "username": { "type": "string" },
@@ -128,7 +135,7 @@
     },
     "Story": {
       "title": "Story",
-      "description": "24-hour disappearing story item and media reference authored by a VIBE profile.",
+      "description": "24-hour disappearing story item and media reference authored by a HIDU profile.",
       "type": "object",
       "properties": {
         "ownerUid": { "type": "string" },
@@ -151,7 +158,7 @@
     },
     "FollowRelation": {
       "title": "FollowRelation",
-      "description": "Directed follow and Close Friends relationship between two VIBE profiles.",
+      "description": "Directed follow and Close Friends relationship between two HIDU profiles.",
       "type": "object",
       "properties": {
         "ownerUid": { "type": "string" },
@@ -190,7 +197,7 @@
     },
     "ChatMessage": {
       "title": "ChatMessage",
-      "description": "Real-time message inside a conversation supporting text, media, voice notes, replies, forwarding, reactions, and read receipts.",
+      "description": "Real-time message inside a conversation supporting text, media, voice notes, replies, forwarding, reactions, delivery ticks, and read receipts.",
       "type": "object",
       "properties": {
         "conversationId": { "type": "string" },
@@ -206,6 +213,7 @@
         "replyToPreview": { "type": "string" },
         "forwardedFrom": { "type": "string" },
         "reactions": { "type": "object" },
+        "deliveredToProfileIds": { "type": "array" },
         "readByProfileIds": { "type": "array" },
         "expiresAtMillis": { "type": "integer" },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -215,7 +223,7 @@
     },
     "AudioRoom": {
       "title": "AudioRoom",
-      "description": "Live VIBE audio hangout room with speakers, raised hands, and reactions.",
+      "description": "Live HIDU audio hangout room with speakers, raised hands, and reactions.",
       "type": "object",
       "properties": {
         "hostUid": { "type": "string" },
@@ -235,7 +243,7 @@
     },
     "ProfileNotification": {
       "title": "ProfileNotification",
-      "description": "Profile-isolated activity notification.",
+      "description": "Profile-isolated activity, message, and call notification with deep-link targets.",
       "type": "object",
       "properties": {
         "actorUid": { "type": "string" },
@@ -243,23 +251,80 @@
         "actorUsername": { "type": "string" },
         "targetOwnerUid": { "type": "string" },
         "targetProfileId": { "type": "string" },
-        "type": { "type": "string", "enum": ["like", "comment", "follow", "mention", "streak", "room"] },
+        "type": { "type": "string", "enum": ["like", "comment", "follow", "mention", "streak", "room", "message", "reply", "incoming_call", "missed_call"] },
         "message": { "type": "string" },
+        "conversationId": { "type": "string" },
+        "callId": { "type": "string" },
         "isRead": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["actorUid", "actorProfileId", "actorUsername", "targetOwnerUid", "targetProfileId", "type", "message", "isRead", "createdAt", "updatedAt"]
+    },
+    "CallSession": {
+      "title": "CallSession",
+      "description": "Real-time WebRTC voice and video call signaling session and call history record between two authenticated HIDU users.",
+      "type": "object",
+      "properties": {
+        "callerUid": { "type": "string" },
+        "calleeUid": { "type": "string" },
+        "participantUids": { "type": "array" },
+        "callerProfileId": { "type": "string" },
+        "calleeProfileId": { "type": "string" },
+        "callerName": { "type": "string" },
+        "callerAvatar": { "type": "string" },
+        "calleeName": { "type": "string" },
+        "calleeAvatar": { "type": "string" },
+        "conversationId": { "type": "string" },
+        "callType": { "type": "string", "enum": ["voice", "video"] },
+        "status": { "type": "string", "enum": ["ringing", "accepted", "rejected", "busy", "ended", "missed"] },
+        "offerSdp": { "type": "string" },
+        "answerSdp": { "type": "string" },
+        "startedAtMillis": { "type": "integer" },
+        "endedAtMillis": { "type": "integer" },
+        "durationSeconds": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["callerUid", "calleeUid", "participantUids", "callerProfileId", "calleeProfileId", "callerName", "calleeName", "callType", "status", "createdAt", "updatedAt"]
+    },
+    "IceCandidateRecord": {
+      "title": "IceCandidateRecord",
+      "description": "WebRTC ICE candidate exchanged via Firestore signaling subcollection.",
+      "type": "object",
+      "properties": {
+        "participantUids": { "type": "array" },
+        "senderUid": { "type": "string" },
+        "sdpMid": { "type": "string" },
+        "sdpMLineIndex": { "type": "integer" },
+        "candidate": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["participantUids", "senderUid", "sdpMid", "sdpMLineIndex", "candidate", "createdAt"]
+    },
+    "DeviceToken": {
+      "title": "DeviceToken",
+      "description": "FCM push notification registration token for an authenticated user device.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "token": { "type": "string" },
+        "platform": { "type": "string", "enum": ["android"] },
+        "deviceLabel": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "token", "platform", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserAccount" },
-      "description": "Private authenticated account and mobile number record"
+      "description": "Private authenticated Google account and real-time presence record"
     },
     "/profiles/{profileId}": {
       "schema": { "$ref": "#/entities/VibeProfile" },
-      "description": "Independent VIBE social profiles owned by a verified user"
+      "description": "Independent HIDU social profiles owned by a verified Google user"
     },
     "/profile_credentials/{profileId}": {
       "schema": { "$ref": "#/entities/ProfileCredential" },
@@ -287,7 +352,7 @@
     },
     "/follows/{followId}": {
       "schema": { "$ref": "#/entities/FollowRelation" },
-      "description": "Follow and Close Friends relations between VIBE profiles"
+      "description": "Follow and Close Friends relations between HIDU profiles"
     },
     "/conversations/{conversationId}": {
       "schema": { "$ref": "#/entities/Conversation" },
@@ -299,11 +364,27 @@
     },
     "/audio_rooms/{roomId}": {
       "schema": { "$ref": "#/entities/AudioRoom" },
-      "description": "Live VIBE audio hangout rooms"
+      "description": "Live HIDU audio hangout rooms"
     },
     "/notifications/{notificationId}": {
       "schema": { "$ref": "#/entities/ProfileNotification" },
       "description": "Profile-isolated notifications"
+    },
+    "/calls/{callId}": {
+      "schema": { "$ref": "#/entities/CallSession" },
+      "description": "Real-time WebRTC voice/video call signaling sessions and history"
+    },
+    "/calls/{callId}/offerCandidates/{candidateId}": {
+      "schema": { "$ref": "#/entities/IceCandidateRecord" },
+      "description": "Caller WebRTC ICE candidates"
+    },
+    "/calls/{callId}/answerCandidates/{candidateId}": {
+      "schema": { "$ref": "#/entities/IceCandidateRecord" },
+      "description": "Callee WebRTC ICE candidates"
+    },
+    "/device_tokens/{tokenId}": {
+      "schema": { "$ref": "#/entities/DeviceToken" },
+      "description": "FCM push notification registration tokens"
     }
   }
 }
